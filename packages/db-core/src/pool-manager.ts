@@ -1,0 +1,178 @@
+import pg from 'pg';
+import type { QueryColumnMeta } from '@chat-with-db/a2ui-catalog';
+import { auditPrivileges, discoverSchema } from './introspector.js';
+import { validateReadOnlySql } from './sql-guard.js';
+import { normalizeRowsAndStats } from './stats.js';
+import {
+  quoteIdent,
+  type DiscoveredSchema,
+  type PostgresConnectionConfig,
+  type PrivilegeAudit,
+} from './types.js';
+
+const { Pool } = pg;
+
+export interface QueryExecutionResult {
+  sql: string;
+  columns: QueryColumnMeta[];
+  rows: Record<string, unknown>[];
+  rowCount: number;
+  truncated: boolean;
+  executionMs: number;
+  tables: string[];
+}
+
+export interface ConnectionTestResult {
+  ok: boolean;
+  latencyMs: number;
+  audit?: PrivilegeAudit;
+  error?: string;
+}
+
+function toSslOption(sslMode: PostgresConnectionConfig['sslMode']) {
+  if (sslMode === 'disable') return false;
+  if (sslMode === 'verify-full') return { rejectUnauthorized: true };
+  return { rejectUnauthorized: false };
+}
+
+function buildPoolConfig(cfg: PostgresConnectionConfig, connectionTimeoutMillis = 7000): pg.PoolConfig {
+  return {
+    host: cfg.host,
+    port: cfg.port,
+    database: cfg.database,
+    user: cfg.username,
+    password: cfg.password,
+    ssl: toSslOption(cfg.sslMode),
+    max: 5,
+    idleTimeoutMillis: 60_000,
+    connectionTimeoutMillis,
+  };
+}
+
+export async function testPostgresConnection(cfg: PostgresConnectionConfig): Promise<ConnectionTestResult> {
+  const pool = new Pool(buildPoolConfig(cfg, 5000));
+  const started = performance.now();
+  try {
+    const client = await pool.connect();
+    try {
+      await client.query('SELECT 1');
+      const latencyMs = Math.round(performance.now() - started);
+      const audit = await auditPrivileges(client);
+      return { ok: true, latencyMs, audit };
+    } finally {
+      client.release();
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      latencyMs: Math.round(performance.now() - started),
+      error: err instanceof Error ? err.message : String(err),
+    };
+  } finally {
+    await pool.end().catch(() => {});
+  }
+}
+
+export class ConnectionPoolManager {
+  private pools = new Map<string, pg.Pool>();
+
+  getPool(connectionId: string, cfg: PostgresConnectionConfig): pg.Pool {
+    const existing = this.pools.get(connectionId);
+    if (existing) return existing;
+    const pool = new Pool(buildPoolConfig(cfg));
+    this.pools.set(connectionId, pool);
+    return pool;
+  }
+
+  async evict(connectionId: string): Promise<void> {
+    const pool = this.pools.get(connectionId);
+    if (pool) {
+      this.pools.delete(connectionId);
+      await pool.end().catch(() => {});
+    }
+  }
+
+  async closeAll(): Promise<void> {
+    const all = Array.from(this.pools.values());
+    this.pools.clear();
+    await Promise.allSettled(all.map((p) => p.end()));
+  }
+
+  async discover(
+    connectionId: string,
+    cfg: PostgresConnectionConfig,
+    options?: { profileSamples?: boolean }
+  ): Promise<{ schema: DiscoveredSchema; audit: PrivilegeAudit }> {
+    const pool = this.getPool(connectionId, cfg);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN READ ONLY');
+      const audit = await auditPrivileges(client);
+      const schema = await discoverSchema(client, options);
+      await client.query('ROLLBACK');
+      return { schema, audit };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async executeReadOnlyQuery(
+    connectionId: string,
+    cfg: PostgresConnectionConfig,
+    rawSql: string,
+    options: { maxRows?: number; timeoutMs?: number } = {}
+  ): Promise<QueryExecutionResult> {
+    const maxRows = options.maxRows ?? 1000;
+    const timeoutMs = options.timeoutMs ?? 10_000;
+    const check = validateReadOnlySql(rawSql, maxRows);
+    if (!check.valid || !check.sanitizedSql) {
+      throw new Error(check.reason ?? 'SQL query failed read-only validation.');
+    }
+
+    const pool = this.getPool(connectionId, cfg);
+    const client = await pool.connect();
+    const started = performance.now();
+    try {
+      await client.query('BEGIN READ ONLY');
+      await client.query(`SET LOCAL statement_timeout = '${Math.max(500, Math.min(timeoutMs, 60_000))}'`);
+      await client.query(`SET LOCAL lock_timeout = '3000'`);
+      const res = await client.query(check.sanitizedSql);
+      const executionMs = Math.max(1, Math.round(performance.now() - started));
+      await client.query('ROLLBACK');
+
+      const truncated = res.rows.length > maxRows;
+      const sliced = truncated ? res.rows.slice(0, maxRows) : res.rows;
+      const { columns, rows } = normalizeRowsAndStats(res.fields, sliced);
+
+      return {
+        sql: rawSql.trim().replace(/;\s*$/, ''),
+        columns,
+        rows,
+        rowCount: rows.length,
+        truncated,
+        executionMs,
+        tables: check.tables,
+      };
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async previewTable(
+    connectionId: string,
+    cfg: PostgresConnectionConfig,
+    schemaName: string,
+    tableName: string,
+    limit = 20
+  ): Promise<QueryExecutionResult> {
+    const safeLimit = Math.max(1, Math.min(limit, 100));
+    const sql = `SELECT * FROM ${quoteIdent(schemaName)}.${quoteIdent(tableName)} LIMIT ${safeLimit}`;
+    return this.executeReadOnlyQuery(connectionId, cfg, sql, { maxRows: safeLimit, timeoutMs: 5000 });
+  }
+}

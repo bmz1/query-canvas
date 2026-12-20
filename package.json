@@ -1,0 +1,29 @@
+{
+  "name": "chat-with-db",
+  "description": "Local-first conversational PostgreSQL analytics workbench powered by TanStack AI, Google A2UI v1.0, React 19, shadcn/ui, and Fastify.",
+  "license": "MIT",
+  "private": true,
+  "version": "0.1.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bmz1/query-canvas.git"
+  },
+  "packageManager": "pnpm@10.0.0",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter @chat-with-db/server --filter @chat-with-db/web dev",
+    "dev:server": "pnpm --filter @chat-with-db/server dev",
+    "dev:web": "pnpm --filter @chat-with-db/web dev",
+    "build": "pnpm -r --sort build",
+    "typecheck": "pnpm -r --sort typecheck",
+    "test": "pnpm -r test",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:reset": "docker compose down -v && docker compose up -d"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

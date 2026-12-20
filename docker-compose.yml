@@ -1,0 +1,41 @@
+services:
+  app-postgres:
+    image: postgres:17-alpine
+    container_name: chatdb-app-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chatdb
+      POSTGRES_PASSWORD: chatdb_local_dev
+      POSTGRES_DB: chatdb_meta
+    ports:
+      - "127.0.0.1:${APP_PG_PORT:-5452}:5432"
+    volumes:
+      - app_pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U chatdb -d chatdb_meta"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  sample-postgres:
+    image: postgres:17-alpine
+    container_name: chatdb-sample-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: sample_admin
+      POSTGRES_PASSWORD: sample_admin_local_dev
+      POSTGRES_DB: northstar_analytics
+    ports:
+      - "127.0.0.1:${SAMPLE_PG_PORT:-5453}:5432"
+    volumes:
+      - sample_pg_data:/var/lib/postgresql/data
+      - ./docker/sample-seed/01_init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U sample_admin -d northstar_analytics"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  app_pg_data:
+  sample_pg_data:

@@ -1,38 +1,42 @@
 import Fastify from 'fastify';
 import cors from '@fastify/cors';
-import { ConnectionPoolManager } from '@chat-with-db/db-core';
-import { appDb, runMigrations } from './db.js';
-import { env } from './env.js';
+import { makeRuntime } from './runtime.js';
+import { runMigrations } from './db.js';
+import { AppConfig } from './env.js';
 import { registerErrorHandler } from './error-handler.js';
 import { registerRoutes } from './routes/index.js';
 
 async function main() {
-  await runMigrations();
-
-  const poolManager = new ConnectionPoolManager();
+  const runtime = makeRuntime();
   const app = Fastify({ logger: { level: 'info' } });
-
-  await app.register(cors, {
-    origin: [env.corsOrigin, 'http://127.0.0.1:5180', 'http://localhost:5173'],
-    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  });
-
-  registerErrorHandler(app);
-  await registerRoutes(app, { poolManager });
-
-  const close = async () => {
-    await app.close();
-    await poolManager.closeAll();
-    await appDb.end();
-    process.exit(0);
+  try {
+    const config = await runtime.runPromise(AppConfig);
+    await runtime.runPromise(runMigrations());
+    await app.register(cors, {
+      origin: [config.corsOrigin, 'http://127.0.0.1:5180', 'http://localhost:5173'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    });
+    registerErrorHandler(app);
+    await registerRoutes(app, { runtime });
+    app.addHook('onClose', async () => runtime.dispose());
+    await app.listen({ port: config.serverPort, host: config.serverHost });
+  } catch (error) {
+    await runtime.dispose();
+    throw error;
+  }
+  const close = () => {
+    process.off('SIGINT', close);
+    process.off('SIGTERM', close);
+    void app.close().catch((error) => {
+      app.log.error(error, 'Shutdown failed');
+      process.exitCode = 1;
+    });
   };
-  process.on('SIGINT', close);
-  process.on('SIGTERM', close);
-
-  await app.listen({ port: env.serverPort, host: env.serverHost });
+  process.once('SIGINT', close);
+  process.once('SIGTERM', close);
 }
 
 main().catch((err) => {
   console.error('[server] fatal startup error:', err);
-  process.exit(1);
+  process.exitCode = 1;
 });

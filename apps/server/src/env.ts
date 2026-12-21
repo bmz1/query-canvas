@@ -1,10 +1,10 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { Context } from 'effect';
+import { z } from 'zod';
 import dotenv from 'dotenv';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.resolve(__dirname, '../../../.env') });
+dotenv.config({ path: path.resolve(import.meta.dirname, '../../../.env') });
 
 let ephemeralKey: string | null = null;
 
@@ -55,3 +55,17 @@ export const env = {
   sqlStatementTimeoutMs: Number(process.env.SQL_STATEMENT_TIMEOUT_MS || '10000'),
   sqlMaxRows: Number(process.env.SQL_MAX_ROWS || '1000'),
 };
+
+export class AppConfig extends Context.Service<AppConfig, typeof env>()('AppConfig') {}
+
+const port = z.number().int().min(1).max(65535);
+const ConfigSchema = z.object({
+  serverPort: port,
+  samplePgPort: port,
+  sqlStatementTimeoutMs: z.number().int().positive(),
+  sqlMaxRows: z.number().int().min(1).max(5000),
+});
+export function validatedConfig(config: typeof env) {
+  ConfigSchema.parse(config);
+  return config;
+}

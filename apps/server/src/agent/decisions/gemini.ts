@@ -1,5 +1,4 @@
-import { env } from '../../env.js';
-import { DecisionResponseSchema, type DecisionProvider, type DecisionQuestion } from './types.js';
+import type { DecisionProvider, DecisionQuestion } from './types.js';
 
 const GEMINI_DECISIONS_URL = 'https://generativelanguage.googleapis.com/v1beta/decisions';
 
@@ -25,30 +24,21 @@ export const geminiDecisionProvider: DecisionProvider = {
     return Boolean(keys.geminiKey);
   },
 
-  async evaluate({ state, questions, keys, model, signal }) {
-    const resolvedModel = model || env.decisionGeminiModel;
-    const res = await fetch(GEMINI_DECISIONS_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': keys.geminiKey,
-      },
-      body: JSON.stringify({
-        model: resolvedModel,
-        input: [{ type: 'text', text: JSON.stringify(state) }],
-        questions: toGeminiQuestions(questions),
-      }),
-      signal,
-    });
-    if (!res.ok) return null;
-
-    const parsed = DecisionResponseSchema.safeParse(await res.json());
-    if (!parsed.success) return null;
-
+  request({ state, questions, keys, model }) {
     return {
-      provider: 'gemini',
-      model: resolvedModel,
-      answers: parsed.data.answers,
+      url: GEMINI_DECISIONS_URL,
+      init: {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': keys.geminiKey,
+        },
+        body: JSON.stringify({
+          model,
+          input: [{ type: 'text', text: JSON.stringify(state) }],
+          questions: toGeminiQuestions(questions),
+        }),
+      },
     };
   },
 };

@@ -2,7 +2,8 @@ import { Braces, Check, Copy, Loader2, Sparkles } from 'lucide-react';
 import type { A2uiClientAction } from '@chat-with-db/a2ui-catalog';
 import type { ChatMessage, SurfaceRecord } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { A2uiSurfaceSkeleton, A2uiSurfaceView } from '../a2ui/A2uiSurfaceRenderer';
+import { A2uiSurfaceSkeleton } from '../a2ui/SurfaceToolbar';
+import { A2uiSurfaceView } from '../a2ui/LazySurface';
 import type { EditableChartType } from '../a2ui/ChartControls';
 import { ChainOfThought } from '../ai-elements/chain-of-thought';
 import {

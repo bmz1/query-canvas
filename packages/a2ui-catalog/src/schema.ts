@@ -160,6 +160,13 @@ export const KpiGridComponentSchema = BaseComponentSchema.extend({
 
 export const KpiCardComponentSchema = BaseComponentSchema.extend({
   component: z.literal('KpiCard'),
+  metric: z
+    .object({
+      operation: z.enum(['count', 'sum', 'average']),
+      column: z.string().optional(),
+      dateKey: z.string().optional(),
+    })
+    .optional(),
   label: DynamicStringSchema,
   value: z.union([z.string(), z.number(), PathRefSchema]),
   format: ValueFormatSchema.optional(),

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   buildDeterministicSurface,
   computePeriodDelta,
+  deriveResultComponents,
   evaluateCall,
   evaluateCondition,
   formatValue,
@@ -524,4 +525,64 @@ describe('buildDeterministicSurface', () => {
     }
     assert.equal(validateSurfaceGraph(result.components, 'root').ok, true);
   });
+});
+
+it('never adds percentages, averages, balances or unknown measures to create a total', () => {
+  const result = buildDeterministicSurface({
+    surfaceId: 'rates',
+    title: 'Rates',
+    sql: 'SELECT * FROM rates',
+    tables: ['rates'],
+    executionMs: 1,
+    rowCount: 2,
+    truncated: false,
+    viewMode: 'dashboard',
+    columns: ['conversion_rate', 'avg_revenue', 'balance', 'unknown'].map((name) => ({
+      name,
+      semanticType: 'number',
+      format: 'number',
+      nullCount: 0,
+      distinctCount: 2,
+      sum: 37,
+      avg: 18.5,
+    })),
+    rows: [
+      { conversion_rate: 12, avg_revenue: 3, balance: 2, unknown: 1 },
+      { conversion_rate: 25, avg_revenue: 4, balance: 3, unknown: 2 },
+    ],
+  });
+  assert.deepEqual(
+    result.components.filter((c) => c.component === 'KpiCard').map((c) => c.id),
+    ['kpi_rows'],
+  );
+});
+
+it('rebinds legacy literal KPIs and warns when results are capped', () => {
+  const components = deriveResultComponents(
+    [
+      {
+        component: 'KpiCard',
+        id: 'kpi_sum',
+        label: 'Total Revenue',
+        value: 100,
+        delta: '10%',
+        trend: 'up',
+      },
+      { component: 'KpiCard', id: 'kpi_avg', label: 'Avg Revenue', value: 50 },
+      { component: 'KpiCard', id: 'kpi_rows', label: 'Rows Returned', value: 2 },
+    ],
+    {
+      rows: [{ revenue: 200 }, { revenue: 400 }, { revenue: 600 }],
+      truncated: true,
+      executionMs: 4,
+    },
+  );
+  const cards = components.filter((node) => node.component === 'KpiCard');
+  assert.deepEqual(
+    cards.map((card) => card.value),
+    [1200, 400, 3],
+  );
+  assert.ok(
+    cards.every((card) => card.hint && card.delta === undefined && card.trend === undefined),
+  );
 });

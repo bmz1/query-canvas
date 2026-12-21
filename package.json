@@ -10,7 +10,7 @@
   },
   "packageManager": "pnpm@10.0.0",
   "engines": {
-    "node": ">=22.0.0"
+    "node": "^22.12.0 || ^24.0.0 || >=26.0.0"
   },
   "scripts": {
     "dev": "pnpm --parallel --filter @chat-with-db/server --filter @chat-with-db/web dev",

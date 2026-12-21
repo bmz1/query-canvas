@@ -1,3 +1,5 @@
+import { Effect, Schedule } from 'effect';
+import { TransientGatewayError, checkDecisionResponse, DecisionResponseSchema } from './types.js';
 import { resolveProviderKeys } from '../../llm/providers.js';
 import { geminiDecisionProvider } from './gemini.js';
 import { jevDecisionProvider } from './jev.js';
@@ -53,37 +55,46 @@ export function selectDecisionProvider(
  * (Gemini Decisions API or OpenRouter TypeSafe Jev). Returns `null` on missing keys,
  * timeout, or upstream errors so callers can degrade cleanly.
  */
-export async function runDecisionModel(params: {
+export const runDecisionModel = Effect.fn('Decision.run')(function* (params: {
   state: Record<string, unknown>;
   questions: Record<string, DecisionQuestion>;
   provider?: DecisionProviderSelection;
   model?: string;
-  signal?: AbortSignal;
-}): Promise<DecisionResult | null> {
-  const keys = await resolveProviderKeys();
+}) {
+  const keys = yield* resolveProviderKeys();
   const provider = selectDecisionProvider(params.provider ?? keys.decisionProvider, keys);
   if (!provider) return null;
 
   const configuredModel =
     provider.id === 'gemini' ? keys.decisionGeminiModel : keys.decisionOpenRouterModel;
 
-  const timeoutController = new AbortController();
-  const timer = setTimeout(() => timeoutController.abort(), DECISION_TIMEOUT_MS);
-  const combinedSignal = params.signal
-    ? AbortSignal.any([params.signal, timeoutController.signal])
-    : timeoutController.signal;
+  const model = params.model?.trim() || configuredModel;
+  const { url, init } = provider.request({
+    state: params.state,
+    questions: params.questions,
+    keys,
+    model,
+  });
+  return yield* evaluateDecision(async (signal) => {
+    const response = await fetch(url, { ...init, signal });
+    if (!checkDecisionResponse(response)) return null;
+    const parsed = DecisionResponseSchema.safeParse(await response.json());
+    if (!parsed.success) return null;
+    return { provider: provider.id, model, answers: parsed.data.answers };
+  });
+});
 
-  try {
-    return await provider.evaluate({
-      state: params.state,
-      questions: params.questions,
-      keys,
-      model: params.model ?? configuredModel,
-      signal: combinedSignal,
-    });
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+export function evaluateDecision(
+  evaluate: (signal: AbortSignal) => Promise<DecisionResult | null>,
+) {
+  return Effect.tryPromise({ try: evaluate, catch: (cause) => cause }).pipe(
+    Effect.retry({
+      times: 1,
+      while: (error) => error instanceof TransientGatewayError,
+      schedule: Schedule.spaced(200),
+    }),
+    Effect.timeout(DECISION_TIMEOUT_MS),
+    Effect.catch(() => Effect.succeed(null)),
+    Effect.withSpan('Agent.decision'),
+  );
 }

@@ -1,5 +1,5 @@
+import type { AppRuntime } from '../runtime.js';
 import type { FastifyInstance } from 'fastify';
-import type { ConnectionPoolManager } from '@chat-with-db/db-core';
 import { registerChatRoutes } from './chat.js';
 import { registerConnectionRoutes } from './connections.js';
 import { registerConversationRoutes } from './conversations.js';
@@ -10,16 +10,16 @@ import { registerSettingsRoutes } from './settings.js';
 import { registerSurfaceRoutes } from './surfaces.js';
 
 export interface RouteContext {
-  poolManager: ConnectionPoolManager;
+  runtime: AppRuntime;
 }
 
 export async function registerRoutes(app: FastifyInstance, ctx: RouteContext) {
-  await registerHealthRoutes(app);
-  await registerSettingsRoutes(app);
-  await registerConnectionRoutes(app, ctx.poolManager);
-  await registerMetricRoutes(app);
-  await registerConversationRoutes(app);
-  await registerChatRoutes(app, ctx.poolManager);
-  await registerSurfaceRoutes(app, ctx.poolManager);
-  await registerRpcRoutes(app, ctx.poolManager);
+  await registerHealthRoutes(app, ctx.runtime);
+  await registerSettingsRoutes(app, ctx.runtime);
+  await registerConnectionRoutes(app, ctx.runtime);
+  await registerMetricRoutes(app, ctx.runtime);
+  await registerConversationRoutes(app, ctx.runtime);
+  await registerChatRoutes(app, ctx.runtime);
+  await registerSurfaceRoutes(app, ctx.runtime);
+  await registerRpcRoutes(app, ctx.runtime);
 }

@@ -15,7 +15,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { GalleryLayout, SurfaceRecord } from '@/lib/types';
 import { cn, formatRelativeTime } from '@/lib/utils';
-import { A2uiSurfaceView } from '../a2ui/A2uiSurfaceRenderer';
+import { A2uiSurfaceView } from '../a2ui/LazySurface';
 import type { EditableChartType } from '../a2ui/ChartControls';
 import type { GalleryDateRange } from '../a2ui/data-model';
 

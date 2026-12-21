@@ -64,6 +64,7 @@ export function pivotRowsForStackedChart(
   metricKey: string,
   isTimeSeries: boolean,
   maxCategories = 8,
+  minCategories = 2,
 ): { rows: Record<string, unknown>[]; series: Array<{ key: string; label: string }> } | null {
   const totalsByCategory = new Map<string, number>();
   for (const row of rows) {
@@ -73,7 +74,7 @@ export function pivotRowsForStackedChart(
     const val = Number(row[metricKey]);
     totalsByCategory.set(cat, (totalsByCategory.get(cat) ?? 0) + (Number.isFinite(val) ? val : 0));
   }
-  if (totalsByCategory.size < 2) return null;
+  if (totalsByCategory.size < minCategories) return null;
 
   const ranked = Array.from(totalsByCategory.entries()).sort((a, b) => b[1] - a[1]);
   const keepSet = new Set(ranked.slice(0, maxCategories).map(([k]) => k));
@@ -261,6 +262,8 @@ export function recomputeChartRows(
       savedSource.splitKey,
       savedSource.metricKey,
       savedSource.isTimeSeries,
+      8,
+      1,
     );
     return { chartRows: pivoted?.rows ?? [], chartSource: savedSource };
   }

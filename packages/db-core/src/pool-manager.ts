@@ -63,21 +63,66 @@ function buildPoolConfig(
   };
 }
 
+// Cancelling a checked-out client must destroy the socket, never return an
+// interrupted transaction to another request. A queued checkout is still bounded
+// by connectionTimeoutMillis and immediately released if its caller disconnected.
+async function withClient<A>(
+  pool: pg.Pool,
+  signal: AbortSignal | undefined,
+  run: (client: pg.PoolClient) => Promise<A>,
+): Promise<A> {
+  signal?.throwIfAborted();
+  const client = await pool.connect();
+  let discarded = false;
+  const discard = () => {
+    discarded = true;
+    client.release(true);
+  };
+  signal?.addEventListener('abort', discard, { once: true });
+  try {
+    signal?.throwIfAborted();
+    const result = await run(client);
+    signal?.throwIfAborted();
+    return result;
+  } finally {
+    signal?.removeEventListener('abort', discard);
+    if (!discarded) client.release();
+  }
+}
+
+async function readOnly<A>(
+  pool: pg.Pool,
+  signal: AbortSignal | undefined,
+  timeoutMs: number,
+  run: (client: pg.PoolClient) => Promise<A>,
+): Promise<A> {
+  return withClient(pool, signal, async (client) => {
+    await client.query('BEGIN READ ONLY');
+    try {
+      await client.query(
+        `SET LOCAL statement_timeout = '${Math.max(500, Math.min(timeoutMs, 60_000))}'`,
+      );
+      await client.query("SET LOCAL lock_timeout = '3000'");
+      return await run(client);
+    } finally {
+      if (!signal?.aborted) await client.query('ROLLBACK');
+    }
+  });
+}
+
 export async function testPostgresConnection(
   cfg: PostgresConnectionConfig,
+  signal?: AbortSignal,
 ): Promise<ConnectionTestResult> {
   const pool = new Pool(buildPoolConfig(cfg, 5000));
   const started = performance.now();
   try {
-    const client = await pool.connect();
-    try {
+    return await readOnly(pool, signal, 5000, async (client) => {
       await client.query('SELECT 1');
       const latencyMs = Math.round(performance.now() - started);
       const audit = await auditPrivileges(client);
       return { ok: true, latencyMs, audit };
-    } finally {
-      client.release();
-    }
+    });
   } catch (err) {
     return {
       ok: false,
@@ -91,11 +136,12 @@ export async function testPostgresConnection(
 
 export function testDatabaseConnection(
   cfg: DatabaseConnectionConfig,
+  signal?: AbortSignal,
 ): Promise<ConnectionTestResult> {
   if (cfg.engine === 'clickhouse') {
-    return testClickHouseConnection(cfg);
+    return testClickHouseConnection(cfg, signal);
   }
-  return testPostgresConnection(cfg);
+  return testPostgresConnection(cfg, signal);
 }
 
 export class ConnectionPoolManager {
@@ -126,33 +172,26 @@ export class ConnectionPoolManager {
   async discover(
     connectionId: string,
     cfg: DatabaseConnectionConfig,
-    options?: { profileSamples?: boolean },
+    options: { profileSamples?: boolean; signal?: AbortSignal } = {},
   ): Promise<{ schema: DiscoveredSchema; audit: PrivilegeAudit }> {
     if (cfg.engine === 'clickhouse') {
       return discoverClickHouseSchema(cfg, options);
     }
-    const pool = this.getPool(connectionId, cfg);
-    const client = await pool.connect();
-    try {
-      await client.query('BEGIN READ ONLY');
+    return readOnly(this.getPool(connectionId, cfg), options.signal, 10_000, async (client) => {
       const audit = await auditPrivileges(client);
       const schema = await discoverSchema(client, options);
-      await client.query('ROLLBACK');
       return { schema, audit };
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw err;
-    } finally {
-      client.release();
-    }
+    });
   }
 
   async executeReadOnlyQuery(
     connectionId: string,
     cfg: DatabaseConnectionConfig,
     rawSql: string,
-    options: { maxRows?: number; timeoutMs?: number } = {},
+    options: { signal?: AbortSignal; maxRows?: number; timeoutMs?: number } = {},
   ): Promise<QueryExecutionResult> {
+    const { signal } = options;
+    signal?.throwIfAborted();
     if (cfg.engine === 'clickhouse') {
       return executeClickHouseReadOnlyQuery(cfg, rawSql, options);
     }
@@ -163,38 +202,29 @@ export class ConnectionPoolManager {
       throw new Error(check.reason ?? 'SQL query failed read-only validation.');
     }
 
-    const pool = this.getPool(connectionId, cfg);
-    const client = await pool.connect();
-    const started = performance.now();
-    try {
-      await client.query('BEGIN READ ONLY');
-      await client.query(
-        `SET LOCAL statement_timeout = '${Math.max(500, Math.min(timeoutMs, 60_000))}'`,
-      );
-      await client.query(`SET LOCAL lock_timeout = '3000'`);
-      const res = await client.query(check.sanitizedSql);
-      const executionMs = Math.max(1, Math.round(performance.now() - started));
-      await client.query('ROLLBACK');
-
-      const truncated = res.rows.length > maxRows;
-      const sliced = truncated ? res.rows.slice(0, maxRows) : res.rows;
-      const { columns, rows } = normalizeRowsAndStats(res.fields, sliced);
-
-      return {
-        sql: rawSql.trim().replace(/;\s*$/, ''),
-        columns,
-        rows,
-        rowCount: rows.length,
-        truncated,
-        executionMs,
-        tables: check.tables,
-      };
-    } catch (err) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw err;
-    } finally {
-      client.release();
-    }
+    const sql = check.sanitizedSql;
+    const { res, executionMs } = await readOnly(
+      this.getPool(connectionId, cfg),
+      signal,
+      timeoutMs,
+      async (client) => {
+        const started = performance.now();
+        const res = await client.query(sql);
+        return { res, executionMs: Math.max(1, Math.round(performance.now() - started)) };
+      },
+    );
+    const truncated = res.rows.length > maxRows;
+    const sliced = truncated ? res.rows.slice(0, maxRows) : res.rows;
+    const { columns, rows } = normalizeRowsAndStats(res.fields, sliced);
+    return {
+      sql: rawSql.trim().replace(/;\s*$/, ''),
+      columns,
+      rows,
+      rowCount: rows.length,
+      truncated,
+      executionMs,
+      tables: check.tables,
+    };
   }
 
   async previewTable(
@@ -203,11 +233,13 @@ export class ConnectionPoolManager {
     schemaName: string,
     tableName: string,
     limit = 20,
+    signal?: AbortSignal,
   ): Promise<QueryExecutionResult> {
     const safeLimit = Math.max(1, Math.min(limit, 100));
     const engine = cfg.engine ?? 'postgres';
     const sql = `SELECT * FROM ${quoteIdent(schemaName, engine)}.${quoteIdent(tableName, engine)} LIMIT ${safeLimit}`;
     return this.executeReadOnlyQuery(connectionId, cfg, sql, {
+      signal,
       maxRows: safeLimit,
       timeoutMs: 5000,
     });

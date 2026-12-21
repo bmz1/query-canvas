@@ -200,17 +200,21 @@ export const api = {
         ? `/api/conversations?connectionId=${encodeURIComponent(connectionId)}`
         : '/api/conversations',
     ),
-  createConversation: (payload: {
-    connectionId: string;
-    title?: string;
-    modelProvider?: LlmProviderId;
-    modelName?: string;
-  }) =>
+  createConversation: (
+    payload: {
+      connectionId: string;
+      title?: string;
+      modelProvider?: LlmProviderId;
+      modelName?: string;
+    },
+    signal?: AbortSignal,
+  ) =>
     request<{ conversation: ConversationSummary }>('/api/conversations', {
+      signal,
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  getConversation: (id: string) =>
+  getConversation: (id: string, signal?: AbortSignal) =>
     request<{
       conversation: ConversationSummary;
       messages: Array<{
@@ -221,7 +225,7 @@ export const api = {
         createdAt: string;
       }>;
       surfaces: SurfaceRecord[];
-    }>(`/api/conversations/${id}`),
+    }>(`/api/conversations/${id}`, { signal }),
   updateConversation: (
     id: string,
     payload: { title?: string; modelProvider?: LlmProviderId; modelName?: string },
@@ -243,6 +247,8 @@ export const api = {
     request<{
       ok: boolean;
       surfaceId: string;
+      components?: SurfaceRecord['components'];
+      messages?: SurfaceRecord['messages'];
       dataModel: Record<string, unknown>;
       updatedAt?: string;
     }>(`/api/surfaces/${surfaceId}/refresh`, { method: 'POST' }),

@@ -42,12 +42,11 @@ export interface DecisionResult {
   answers: DecisionAnswers;
 }
 
-export interface DecisionEvaluateParams {
+export interface DecisionRequestParams {
   state: Record<string, unknown>;
   questions: Record<string, DecisionQuestion>;
   keys: DecisionProviderKeys;
-  model?: string;
-  signal: AbortSignal;
+  model: string;
 }
 
 /**
@@ -58,7 +57,7 @@ export interface DecisionProvider {
   readonly id: DecisionProviderId;
   readonly label: string;
   isAvailable(keys: DecisionProviderKeys): boolean;
-  evaluate(params: DecisionEvaluateParams): Promise<DecisionResult | null>;
+  request(params: DecisionRequestParams): { url: string; init: RequestInit };
 }
 
 export function getNoulProbability(answers: DecisionAnswers, id: string): number {
@@ -75,4 +74,16 @@ export function getChoiceValue(
   if (ans?.type !== 'choice') return undefined;
   if (ans.confidence !== undefined && ans.confidence < minConfidence) return undefined;
   return ans.choice;
+}
+
+// Only retry explicit transient gateway responses without a provider-directed delay.
+export class TransientGatewayError extends Error {}
+export function checkDecisionResponse(response: Response) {
+  if (
+    (response.status === 502 || response.status === 503) &&
+    !response.headers.has('retry-after')
+  ) {
+    throw new TransientGatewayError('Decision provider temporarily unavailable');
+  }
+  return response.ok;
 }

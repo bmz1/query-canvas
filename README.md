@@ -1,11 +1,11 @@
 # QueryCanvas
 
-**Local-first, privacy-respecting conversational PostgreSQL workbench built with React 19, shadcn/ui, TanStack AI, Google's A2UI v1.0 wire protocol, and Fastify.**
+**Local-first conversational analytics for PostgreSQL and ClickHouse.**
 
-Connect any PostgreSQL database, discover tables and relationships automatically, and ask questions in plain English. QueryCanvas executes validated read-only SQL locally and streams composable, interactive **shadcn/ui** components — from a single KPI card or pie chart to stacked multi-series dashboards — without leaking your raw rows to cloud LLMs.
+Ask a question in plain English, inspect the SQL, and save the result as an interactive chart or dashboard. QueryCanvas runs read-only SQL against the connected database and streams results to the browser. The default [schema-only mode](#privacy--security) keeps query rows out of model tool responses.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](./LICENSE)
-[![Node.js >= 22](https://img.shields.io/badge/Node-%3E%3D22-339933?logo=node.js&logoColor=white)](https://nodejs.org)
+[![Node.js 22.12+](https://img.shields.io/badge/Node-22.12%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![PostgreSQL 17](https://img.shields.io/badge/PostgreSQL-17-4169E1?logo=postgresql&logoColor=white)](https://www.postgresql.org)
 [![A2UI v1.0](https://img.shields.io/badge/Protocol-A2UI%20v1.0-6366f1)](#composable-a2ui-v10-catalog)
@@ -19,11 +19,10 @@ Connect any PostgreSQL database, discover tables and relationships automatically
 - **Zero-flicker streaming lifecycle** — A2UI frames (`createSurface` → `updateComponents` → `updateDataModel`) batch cleanly into a single mounted surface. Memoized `A2uiSurfaceView`, charts, and tables stay untouched while reasoning and prose finish streaming.
 - **Composable Generative UI (30 A2UI v1.0 components)** — Renders *only* what you ask for: a single chart, KPI card, DataTable, card grid, accordion, progress bars, live threshold slider, or a full multi-panel dashboard on demand.
 - **Rich charting (11 chart types)** — `bar`, `stacked_bar`, `horizontal_bar`, `stacked_horizontal_bar`, `line`, `area`, `stacked_area`, `pie`, `donut`, `scatter`, and `composed`. Includes automatic dual Y-axis scaling, automatic long-form-to-wide pivoting for stacked breakdowns (e.g. `month, region, revenue_usd`), slice percentage labels, and stacked hover totals.
-- **Schema-only privacy boundary** — Raw Postgres rows stay local by default. The Fastify backend injects query results directly into A2UI `updateDataModel` over SSE while sending only schema metadata and column stats to your LLM.
-- **Defense-in-depth read-only SQL** — Every query passes AST validation (`pgsql-ast-parser`) before running inside a `BEGIN READ ONLY` transaction with `statement_timeout` and row-cap guardrails.
-- **4-step PostgreSQL registration wizard** — Paste a `postgres://` URI or enter credentials, audit role read-only privileges, discover tables/views/columns/FKs/enums/comments, and curate what enters LLM context.
-- **Live OpenRouter & Gemini model pickers** — Fetches live models from OpenRouter and Google Gemini APIs (including free-tier models), remembers your selection locally, and encrypts saved API keys and DB passwords at rest with **AES-256-GCM**.
-- **Zero-token refresh & pinned artifacts** — Pin any generated A2UI surface and re-run its underlying SQL live against PostgreSQL with zero LLM tokens.
+- **Schema curation** — Choose the tables and columns available to the model for schema inspection.
+- **Read-only queries** — Engine-specific SQL checks, timeouts, and row limits apply to generated queries.
+- **Provider selection** — Choose OpenRouter, Gemini, OpenAI, or Anthropic. The optional decision model can route questions and choose visualizations.
+- **Saved analyses** — Pin a result in the gallery and refresh it by rerunning its SQL without an AI call.
 
 ---
 
@@ -31,21 +30,16 @@ Connect any PostgreSQL database, discover tables and relationships automatically
 
 ```mermaid
 flowchart LR
-  User["Browser (React 19 + shadcn/ui)"] -->|POST /api/chat/:id/stream| Server["Fastify Server + TanStack AI"]
-  Server -->|schema + tool defs only| LLM["OpenRouter / Gemini API"]
-  LLM -->|execute_readonly_sql| Guard["AST SQL Guard (pgsql-ast-parser)"]
-  Guard -->|BEGIN READ ONLY| PG["Target PostgreSQL"]
-  PG -->|rows kept local| Composer["A2UI v1.0 Composer (Zod v4)"]
-  Composer -->|SSE: createSurface / updateComponents / updateDataModel| User
-  Server -.->|AES-256-GCM encrypted creds & history| MetaPG["App Metadata Postgres"]
+  Browser["React 19 + shadcn/ui"] -->|chat or refresh| API["Fastify + Effect v4"]
+  API <-->|chat and tools| Agent["TanStack AI"]
+  Agent <-->|model context| Model["Chat provider"]
+  API -->|validated SQL| DB["PostgreSQL or ClickHouse"]
+  DB -->|results| Composer["A2UI composer"]
+  Composer -->|via Fastify| Browser
+  API <--> Meta["Metadata PostgreSQL"]
 ```
 
-1. The user sends a prompt from the thread UI (`/t/:threadId`).
-2. **TanStack AI** (`chat()` + `toolDefinition().server()`) runs the agent loop over OpenRouter or Google Gemini with `inspect_schema` and `execute_readonly_sql`.
-3. `execute_readonly_sql` validates a single read-only `SELECT`/`WITH` query via `pgsql-ast-parser` and runs it inside a read-only PostgreSQL transaction.
-4. The server builds a validated **A2UI v1.0** component graph (`packages/a2ui-catalog`), injects the real query rows locally into `updateDataModel`, and streams SSE events straight to the browser.
-5. In **Schema-only** mode, raw rows never enter LLM context.
-6. The client batches A2UI frames once, mounts the memoized shadcn/ui surface (`A2uiSurfaceView`), and reconciles server IDs in place on `done` without unmounting or re-animating charts.
+Fastify serves HTTP and streams chat events over SSE with backpressure. Effect 4.2.1 manages the backend runtime, scoped database pools, transactional repositories, provider model caching and retries, connection discovery, surface RPCs, saved analysis refresh, and chat orchestration. TanStack AI runs the tool loop with `inspect_schema` and `execute_readonly_sql` through an isolated Effect bridge. The server builds A2UI components locally, binds the result rows in `updateDataModel`, and sends them to the browser. Refresh reuses the saved SQL and chart configuration.
 
 ---
 
@@ -53,7 +47,7 @@ flowchart LR
 
 ### Prerequisites
 
-- **Node.js** `>= 22.0.0`
+- **Node.js** 22.x (22.12 or later) or 24.x recommended for development and tests
 - **pnpm** `10.x` (`corepack enable`)
 - **Docker** (for local metadata & sample Postgres databases)
 
@@ -81,7 +75,7 @@ This starts two local containers bound strictly to `127.0.0.1`:
 
 | Service | Address | Database | Description |
 | --- | --- | --- | --- |
-| `app-postgres` | `127.0.0.1:5452` | `chatdb_meta` | Encrypted connections, schemas, threads, saved A2UI surfaces |
+| `app-postgres` | `127.0.0.1:5452` | `chatdb_meta` | Connection settings, encrypted credentials, schemas, threads, saved results |
 | `sample-postgres` | `127.0.0.1:5453` | `northstar_analytics` | Seeded SaaS storefront (9 tables, 2 views, 1,440 orders, read-only role `sample_ro`) |
 
 *(Ports `5452` and `5453` are used intentionally to avoid conflicting with local Postgres installs on `5432`–`5434`.)*
@@ -90,6 +84,7 @@ This starts two local containers bound strictly to `127.0.0.1`:
 
 ```bash
 pnpm install
+pnpm build
 pnpm dev
 ```
 
@@ -98,9 +93,9 @@ pnpm dev
 
 ### 4. Add an AI provider and connect
 
-1. Open **AI Providers** in the bottom-left sidebar (or set `OPENROUTER_API_KEY` / `GEMINI_API_KEY` in `.env`).
-2. Pick any model from the live OpenRouter or Gemini dropdowns (default OpenRouter free model: `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free`).
-3. Click **Load Sample Database** to start exploring `northstar_analytics` immediately, or **Connect Postgres** to register your own database.
+1. Add your provider key under **Settings → AI Providers** or set the corresponding environment variable.
+2. Select a chat model. Review **Settings → Decision model** if you want to limit which providers receive prompts.
+3. Click **Load Sample Database** to explore `northstar_analytics`, or **Connect database** to register your own database.
 
 ---
 
@@ -116,7 +111,7 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public TO querycanvas_ro;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO querycanvas_ro;
 ```
 
-Then click **Connect Postgres** in the sidebar to run the 4-step wizard (`Connect` → `Test & Privacy` → `Discover Schema` → `Ready`).
+Then click **Connect database** in the sidebar to run the 4-step wizard (`Connect` → `Test & Privacy` → `Discover Schema` → `Ready`).
 
 ---
 
@@ -124,13 +119,14 @@ Then click **Connect Postgres** in the sidebar to run the 4-step wizard (`Connec
 
 | Layer | Implementation |
 | --- | --- |
-| **LLM data boundary** | `schema_only` (default): real rows never sent to OpenRouter/Gemini; optional `sample_rows` shares up to 5 rows |
-| **SQL AST validation** | `pgsql-ast-parser` enforces single `SELECT`/`WITH`, blocks DML/DDL, write CTEs, `SELECT INTO`, `FOR UPDATE`, multi-statements, and dangerous Postgres functions |
-| **Database execution** | `BEGIN READ ONLY`, configurable `SQL_STATEMENT_TIMEOUT_MS` (default `10000ms`), and `SQL_MAX_ROWS` (default `1000`) |
+| **Model context** | Prompts, recent same-mode messages, curated schema, metric definitions, and result metadata can reach AI providers. The optional decision provider may differ from the chat provider. |
+| **Schema-only (default)** | SQL tools share column names, types, formats, and counts. Discovery samples, result cells, and value-based statistics stay out of tool responses. |
+| **Sample rows (opt-in)** | Shares up to five rows per query, column statistics, and selected values during AI drill-down. |
+| **Database execution** | PostgreSQL uses AST validation and a read-only transaction. ClickHouse uses separate SQL checks and `readonly=1`. Both apply timeout and row limits. |
 | **Secrets at rest** | API keys & DB passwords encrypted with **AES-256-GCM** using `APP_ENCRYPTION_KEY` |
 | **Network defaults** | Postgres containers and Fastify bind to `127.0.0.1` |
 
-See [SECURITY.md](./SECURITY.md) for deployment recommendations and vulnerability reporting.
+Saved results and chat history are stored in the metadata database. See [SECURITY.md](./SECURITY.md) for details on provider access, local storage, and deployment.
 
 ---
 
@@ -169,10 +165,12 @@ Copy `.env.example` to `.env` to customize:
 | `APP_ENCRYPTION_KEY` | *(generate 64 hex chars)* | 32-byte AES-256-GCM key for encrypting stored credentials |
 | `GEMINI_API_KEY` | *(empty)* | Optional Google Gemini API key (also configurable in UI) |
 | `OPENROUTER_API_KEY` | *(empty)* | Optional OpenRouter API key (also configurable in UI) |
-| `DEFAULT_PROVIDER` | `openrouter` | Default provider (`openrouter` or `gemini`) |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | *(empty)* | Optional OpenAI or Anthropic key |
+| `DEFAULT_PROVIDER` | `openrouter` | Default chat provider (`openrouter`, `gemini`, `openai`, or `anthropic`) |
+| `DECISION_PROVIDER` | `auto` | Optional routing and visualization provider (`auto`, `gemini`, `openrouter`, or `none`). Saved settings take precedence. |
 | `DEFAULT_GEMINI_MODEL` | `gemini-3-flash-preview` | Default Gemini model |
 | `DEFAULT_OPENROUTER_MODEL` | `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | Default OpenRouter model |
-| `SQL_STATEMENT_TIMEOUT_MS` | `10000` | Per-query Postgres statement timeout (ms) |
+| `SQL_STATEMENT_TIMEOUT_MS` | `10000` | Per-query timeout (ms) |
 | `SQL_MAX_ROWS` | `1000` | Maximum rows returned per query |
 
 ---
@@ -182,11 +180,11 @@ Copy `.env.example` to `.env` to customize:
 ```text
 query-canvas/
 ├── apps/
-│   ├── server/                 # Fastify 5 API, AES-256-GCM vault, TanStack AI agent loop & SSE
+│   ├── server/                 # Fastify 5, Effect v4 runtime/repositories/workflows, TanStack AI, SSE & vault
 │   └── web/                    # React 19, Vite 6, Tailwind CSS v4, shadcn/ui, TanStack Router & Table
 ├── packages/
 │   ├── a2ui-catalog/           # A2UI v1.0 Zod v4 schemas, pointer helpers, validator & composer
-│   └── db-core/                # Postgres pool manager, AST SQL guard, introspector & profiler
+│   └── db-core/                # PostgreSQL and ClickHouse execution, SQL checks, schema discovery
 ├── docker/
 │   └── sample-seed/01_init.sql # Sample Northstar SaaS analytics schema & seed data
 ├── docker-compose.yml          # Local metadata + sample PostgreSQL 17 services
@@ -200,8 +198,14 @@ query-canvas/
 | `pnpm dev` | Run Fastify (`:4100`) and Vite (`:5180`) in parallel |
 | `pnpm build` | Build all workspace packages |
 | `pnpm typecheck` | Typecheck all packages |
-| `pnpm test` | Run A2UI catalog & SQL security guard unit tests |
+| `pnpm test` | Run all workspace tests after `pnpm build` |
+| `pnpm --filter @chat-with-db/server test` | Run server tests with Vitest 5.1.2 and `@effect/vitest` 4.2.1 |
+| `pnpm --filter @chat-with-db/web test` | Run frontend tests with Vitest |
 | `pnpm db:up` / `db:down` / `db:reset` | Start, stop, or reset Docker Compose Postgres services |
+
+CI runs the PostgreSQL integration test against an isolated service. To run it locally, set `QUERYCANVAS_TEST_DATABASE_URL` to a disposable PostgreSQL database before running `pnpm test`. The test creates and removes its own schema, exercises Fastify and the Effect runtime, and stubs model decisions. Without this variable, the integration test is skipped.
+
+The shared packages use the Node.js test runner on compiled files. Rebuild after changing either package.
 
 - `⌘K` / `Ctrl+K` — Open command palette
 - `⌘⇧O` / `Ctrl+Shift+O` — New chat

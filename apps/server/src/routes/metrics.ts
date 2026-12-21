@@ -1,8 +1,22 @@
 import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
+import { Effect } from 'effect';
 import { z } from 'zod';
-import { appDb, getConnectionById, loadSemanticMetrics, loadStoredSchema } from '../db.js';
+import {
+  StorageFailure,
+  deleteSemanticMetric,
+  getConnectionById,
+  insertSampleSemanticMetrics,
+  insertSemanticMetric,
+  loadSemanticMetrics,
+  loadStoredSchema,
+  transaction,
+  updateSemanticMetric,
+} from '../db.js';
+import { ConnectionNotFound, HttpFailure, NotFound } from '../errors.js';
+import type { AppRuntime } from '../runtime.js';
 import { IdParamSchema } from '../schemas.js';
+import { runJson } from './run-request.js';
 
 const MetricParamSchema = z.object({
   id: z.string().min(1),
@@ -29,178 +43,152 @@ const MetricBodySchema = z.object({
 
 const UpdateMetricBodySchema = MetricBodySchema.partial();
 
-export async function registerMetricRoutes(app: FastifyInstance) {
-  app.get('/api/connections/:id/metrics', async (req, reply) => {
+function mapUniqueMetricError(err: StorageFailure) {
+  const cause = err.cause as { code?: string; message?: string } | undefined;
+  if (cause?.code === '23505') {
+    return new HttpFailure({
+      status: 400,
+      body: { error: cause.message || 'Metric key already exists for this connection.' },
+    });
+  }
+  return err;
+}
+
+export async function registerMetricRoutes(app: FastifyInstance, runtime: AppRuntime) {
+  app.get('/api/connections/:id/metrics', (req, reply) => {
     const { id } = IdParamSchema.parse(req.params);
-    const conn = await getConnectionById(id);
-    if (!conn) return reply.code(404).send({ error: 'Connection not found' });
-    const metrics = await loadSemanticMetrics(id);
-    return { metrics };
+    return runJson(
+      reply,
+      runtime,
+      Effect.gen(function* () {
+        const conn = yield* getConnectionById(id);
+        if (!conn) return yield* new ConnectionNotFound({ id });
+        const metrics = yield* loadSemanticMetrics(id);
+        return { metrics };
+      }),
+    );
   });
 
-  app.post('/api/connections/:id/metrics', async (req, reply) => {
+  app.post('/api/connections/:id/metrics', (req, reply) => {
     const { id } = IdParamSchema.parse(req.params);
-    const conn = await getConnectionById(id);
-    if (!conn) return reply.code(404).send({ error: 'Connection not found' });
     const body = MetricBodySchema.parse(req.body);
+    return runJson(
+      reply,
+      runtime,
+      Effect.gen(function* () {
+        const conn = yield* getConnectionById(id);
+        if (!conn) return yield* new ConnectionNotFound({ id });
 
-    const metricId = `met_${crypto.randomUUID().slice(0, 12)}`;
-    try {
-      await appDb.query(
-        `INSERT INTO semantic_metrics (
-           id, connection_id, name, display_name, sql_expression, table_name,
-           filter_clause, default_date_column, format, synonyms, description
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11)`,
-        [
-          metricId,
-          id,
-          body.name,
-          body.displayName,
-          body.sqlExpression,
-          body.tableName ?? null,
-          body.filterClause ?? null,
-          body.defaultDateColumn ?? null,
-          body.format,
-          JSON.stringify(body.synonyms),
-          body.description ?? null,
-        ],
-      );
-      const metrics = await loadSemanticMetrics(id);
-      return { ok: true, metric: metrics.find((m) => m.id === metricId), metrics };
-    } catch (err) {
-      return reply.code(400).send({ error: err instanceof Error ? err.message : String(err) });
-    }
+        const metricId = `met_${crypto.randomUUID().slice(0, 12)}`;
+        yield* insertSemanticMetric(metricId, id, body).pipe(Effect.mapError(mapUniqueMetricError));
+        const metrics = yield* loadSemanticMetrics(id);
+        return { ok: true, metric: metrics.find((m) => m.id === metricId), metrics };
+      }),
+    );
   });
 
-  app.patch('/api/connections/:id/metrics/:metricId', async (req, reply) => {
+  app.patch('/api/connections/:id/metrics/:metricId', (req, reply) => {
     const { id, metricId } = MetricParamSchema.parse(req.params);
     const body = UpdateMetricBodySchema.parse(req.body);
-    const res = await appDb.query(
-      `UPDATE semantic_metrics
-       SET name = COALESCE($3, name),
-           display_name = COALESCE($4, display_name),
-           sql_expression = COALESCE($5, sql_expression),
-           table_name = CASE WHEN $6::boolean THEN $7 ELSE table_name END,
-           filter_clause = CASE WHEN $8::boolean THEN $9 ELSE filter_clause END,
-           default_date_column = CASE WHEN $10::boolean THEN $11 ELSE default_date_column END,
-           format = COALESCE($12, format),
-           synonyms = COALESCE($13::jsonb, synonyms),
-           description = CASE WHEN $14::boolean THEN $15 ELSE description END,
-           updated_at = NOW()
-       WHERE connection_id = $1 AND id = $2`,
-      [
-        id,
-        metricId,
-        body.name ?? null,
-        body.displayName ?? null,
-        body.sqlExpression ?? null,
-        body.tableName !== undefined,
-        body.tableName ?? null,
-        body.filterClause !== undefined,
-        body.filterClause ?? null,
-        body.defaultDateColumn !== undefined,
-        body.defaultDateColumn ?? null,
-        body.format ?? null,
-        body.synonyms !== undefined ? JSON.stringify(body.synonyms) : null,
-        body.description !== undefined,
-        body.description ?? null,
-      ],
+    return runJson(
+      reply,
+      runtime,
+      Effect.gen(function* () {
+        const updated = yield* updateSemanticMetric(id, metricId, body).pipe(
+          Effect.mapError(mapUniqueMetricError),
+        );
+        if (!updated) return yield* new NotFound({ message: 'Metric not found' });
+        const metrics = yield* loadSemanticMetrics(id);
+        return { ok: true, metrics };
+      }),
     );
-    if (res.rowCount === 0) return reply.code(404).send({ error: 'Metric not found' });
-    const metrics = await loadSemanticMetrics(id);
-    return { ok: true, metrics };
   });
 
-  app.delete('/api/connections/:id/metrics/:metricId', async (req) => {
+  app.delete('/api/connections/:id/metrics/:metricId', (req, reply) => {
     const { id, metricId } = MetricParamSchema.parse(req.params);
-    await appDb.query(`DELETE FROM semantic_metrics WHERE connection_id = $1 AND id = $2`, [
-      id,
-      metricId,
-    ]);
-    const metrics = await loadSemanticMetrics(id);
-    return { ok: true, metrics };
+    return runJson(
+      reply,
+      runtime,
+      Effect.gen(function* () {
+        yield* deleteSemanticMetric(id, metricId);
+        const metrics = yield* loadSemanticMetrics(id);
+        return { ok: true, metrics };
+      }),
+    );
   });
 
-  app.post('/api/connections/:id/metrics/seed-sample', async (req, reply) => {
+  app.post('/api/connections/:id/metrics/seed-sample', (req, reply) => {
     const { id } = IdParamSchema.parse(req.params);
-    const conn = await getConnectionById(id);
-    if (!conn) return reply.code(404).send({ error: 'Connection not found' });
-    const objects = await loadStoredSchema(id);
-    const tableNames = new Set(objects.map((o) => o.tableName.toLowerCase()));
+    return runJson(
+      reply,
+      runtime,
+      Effect.gen(function* () {
+        const conn = yield* getConnectionById(id);
+        if (!conn) return yield* new ConnectionNotFound({ id });
+        return yield* transaction(
+          Effect.gen(function* () {
+            const objects = yield* loadStoredSchema(id);
+            const tableNames = new Set(objects.map((o) => o.tableName.toLowerCase()));
 
-    const starters =
-      tableNames.has('orders') && tableNames.has('subscriptions')
-        ? [
-            {
-              name: 'paid_revenue_usd',
-              displayName: 'Paid Revenue',
-              sqlExpression: 'SUM(total_cents) / 100.0',
-              tableName: 'public.orders',
-              filterClause: "status = 'paid'",
-              defaultDateColumn: 'created_at',
-              format: 'currency',
-              synonyms: ['revenue', 'gross revenue', 'sales'],
-              description: 'Total USD value of paid orders.',
-            },
-            {
-              name: 'paid_orders',
-              displayName: 'Paid Orders',
-              sqlExpression: 'COUNT(*)',
-              tableName: 'public.orders',
-              filterClause: "status = 'paid'",
-              defaultDateColumn: 'created_at',
-              format: 'number',
-              synonyms: ['order count', 'orders', 'purchases'],
-              description: 'Count of completed paid orders.',
-            },
-            {
-              name: 'active_mrr_usd',
-              displayName: 'Active MRR',
-              sqlExpression: 'SUM(mrr_cents) / 100.0',
-              tableName: 'public.subscriptions',
-              filterClause: "status = 'active'",
-              defaultDateColumn: 'started_at',
-              format: 'currency',
-              synonyms: ['mrr', 'recurring revenue'],
-              description: 'Monthly recurring revenue across active subscriptions.',
-            },
-          ]
-        : objects.slice(0, 1).map((o) => ({
-            name: `${o.tableName}_count`,
-            displayName: `${o.tableName} Count`,
-            sqlExpression: 'COUNT(*)',
-            tableName: `${o.schemaName}.${o.tableName}`,
-            filterClause: null,
-            defaultDateColumn: null,
-            format: 'number',
-            synonyms: ['rows', 'records'],
-            description: `Total records in ${o.schemaName}.${o.tableName}.`,
-          }));
+            const starters =
+              tableNames.has('orders') && tableNames.has('subscriptions')
+                ? [
+                    {
+                      id: `met_${crypto.randomUUID().slice(0, 12)}`,
+                      name: 'paid_revenue_usd',
+                      displayName: 'Paid Revenue',
+                      sqlExpression: 'SUM(total_cents) / 100.0',
+                      tableName: 'public.orders',
+                      filterClause: "status = 'paid'",
+                      defaultDateColumn: 'created_at',
+                      format: 'currency',
+                      synonyms: ['revenue', 'gross revenue', 'sales'],
+                      description: 'Total USD value of paid orders.',
+                    },
+                    {
+                      id: `met_${crypto.randomUUID().slice(0, 12)}`,
+                      name: 'paid_orders',
+                      displayName: 'Paid Orders',
+                      sqlExpression: 'COUNT(*)',
+                      tableName: 'public.orders',
+                      filterClause: "status = 'paid'",
+                      defaultDateColumn: 'created_at',
+                      format: 'number',
+                      synonyms: ['order count', 'orders', 'purchases'],
+                      description: 'Count of completed paid orders.',
+                    },
+                    {
+                      id: `met_${crypto.randomUUID().slice(0, 12)}`,
+                      name: 'active_mrr_usd',
+                      displayName: 'Active MRR',
+                      sqlExpression: 'SUM(mrr_cents) / 100.0',
+                      tableName: 'public.subscriptions',
+                      filterClause: "status = 'active'",
+                      defaultDateColumn: 'started_at',
+                      format: 'currency',
+                      synonyms: ['mrr', 'recurring revenue'],
+                      description: 'Monthly recurring revenue across active subscriptions.',
+                    },
+                  ]
+                : objects.slice(0, 1).map((o) => ({
+                    id: `met_${crypto.randomUUID().slice(0, 12)}`,
+                    name: `${o.tableName}_count`,
+                    displayName: `${o.tableName} Count`,
+                    sqlExpression: 'COUNT(*)',
+                    tableName: `${o.schemaName}.${o.tableName}`,
+                    filterClause: null,
+                    defaultDateColumn: null,
+                    format: 'number',
+                    synonyms: ['rows', 'records'],
+                    description: `Total records in ${o.schemaName}.${o.tableName}.`,
+                  }));
 
-    for (const s of starters) {
-      await appDb.query(
-        `INSERT INTO semantic_metrics (
-           id, connection_id, name, display_name, sql_expression, table_name,
-           filter_clause, default_date_column, format, synonyms, description
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11)
-         ON CONFLICT (connection_id, name) DO NOTHING`,
-        [
-          `met_${crypto.randomUUID().slice(0, 12)}`,
-          id,
-          s.name,
-          s.displayName,
-          s.sqlExpression,
-          s.tableName,
-          s.filterClause,
-          s.defaultDateColumn,
-          s.format,
-          JSON.stringify(s.synonyms),
-          s.description,
-        ],
-      );
-    }
-
-    const metrics = await loadSemanticMetrics(id);
-    return { ok: true, metrics };
+            yield* insertSampleSemanticMetrics(id, starters);
+            const metrics = yield* loadSemanticMetrics(id);
+            return { ok: true, metrics };
+          }),
+        );
+      }),
+    );
   });
 }

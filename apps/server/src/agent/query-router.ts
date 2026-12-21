@@ -1,3 +1,6 @@
+import type { StorageFailure } from '../db.js';
+import type { ProviderService } from '../llm/providers.js';
+import { Effect } from 'effect';
 import {
   getChoiceValue,
   getNoulProbability,
@@ -38,7 +41,7 @@ const ROUTING_QUESTIONS: Record<string, DecisionQuestion> = {
       restyle_last_surface:
         'Asks only to change the chart type, layout, or UI blocks of the immediately preceding query result (e.g. "make it a pie chart", "show as table instead", "add KPI cards", "show SQL") without requesting new data, filters, groupings, or time ranges. Only pick when hasPreviousSurface is true.',
       sql_analytics:
-        'Requires querying PostgreSQL for new, filtered, aggregated, or different data.',
+        'Requires querying the connected database for new, filtered, aggregated, or different data.',
       off_topic:
         'Clearly unrelated to the connected database, schema, SQL, analytics, charts/tables/dashboards, greetings, or QueryCanvas (e.g. weather, recipes, poems, trivia, unrelated coding help).',
     },
@@ -46,7 +49,7 @@ const ROUTING_QUESTIONS: Record<string, DecisionQuestion> = {
   needs_sql: {
     type: 'noul',
     instructions:
-      'Does answering this message require executing a new or modified SQL query against PostgreSQL?',
+      'Does answering this message require executing a new or modified SQL query against the connected database?',
   },
   is_off_topic: {
     type: 'noul',
@@ -65,14 +68,13 @@ const MIN_ROUTE_CONFIDENCE = 0.65;
  * Falls back conservatively to `sql_analytics` (full TanStack AI agent loop) whenever
  * no decision model is configured, reachable, or confident.
  */
-export async function routeIncomingQuery(params: {
+export const routeIncomingQuery = Effect.fn('Agent.classifyIntent')(function* (params: {
   userPrompt: string;
   hasPreviousSurface: boolean;
   previousSurfaceTitle?: string | null;
   previousColumns?: string[];
-  signal?: AbortSignal;
-}): Promise<QueryRoutingDecision> {
-  const decision = await runDecisionModel({
+}): Effect.fn.Return<QueryRoutingDecision, StorageFailure, ProviderService> {
+  const decision = yield* runDecisionModel({
     state: {
       userPrompt: params.userPrompt,
       hasPreviousSurface: params.hasPreviousSurface,
@@ -80,7 +82,6 @@ export async function routeIncomingQuery(params: {
       previousColumns: params.previousColumns ?? [],
     },
     questions: ROUTING_QUESTIONS,
-    signal: params.signal,
   });
 
   if (!decision) {
@@ -118,4 +119,4 @@ export async function routeIncomingQuery(params: {
     default:
       return { route: 'sql_analytics', decidedBy };
   }
-}
+});

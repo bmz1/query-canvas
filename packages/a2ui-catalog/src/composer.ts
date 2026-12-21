@@ -15,7 +15,7 @@ import {
   type ChartSourceMeta,
 } from './composer-utils.js';
 import { buildCatalogPromptInstructions } from './composer-prompt.js';
-import { computePeriodDelta } from './expressions.js';
+import { canSumMeasure, deriveResultComponents } from './result-components.js';
 
 export {
   aggregateRowsForChart,
@@ -99,7 +99,7 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
   dataModel: Record<string, unknown>;
   messages: A2uiServerMessage[];
 } {
-  const components: A2uiComponent[] = [];
+  let components: A2uiComponent[] = [];
   const rootChildren: string[] = [];
 
   const viewMode = input.viewMode ?? 'custom';
@@ -163,49 +163,30 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
       });
     });
   } else if (enabledBlocks.has('kpi') && input.rows.length > 1 && numericCols.length > 0) {
-    const primary = numericCols[0]!;
-    const primaryDelta = dateCols[0]
-      ? computePeriodDelta(input.rows, dateCols[0].name, primary.name)
-      : null;
-    if (primary.sum !== undefined) {
-      kpiIds.push('kpi_sum');
+    const additive = numericCols.filter((c) => canSumMeasure(c.name, c.format));
+    for (const [index, column] of additive.slice(0, 2).entries()) {
+      const id = index === 0 ? 'kpi_sum' : 'kpi_second';
+      const dateKey = index === 0 ? dateCols[0]?.name : undefined;
+      kpiIds.push(id);
       components.push({
-        id: 'kpi_sum',
+        id,
         component: 'KpiCard',
-        label: `Total ${humanizeColumnName(primary.name)}`,
-        value: primary.sum,
-        format: primary.format,
-        ...(primaryDelta
-          ? {
-              delta: primaryDelta.delta,
-              deltaLabel: primaryDelta.deltaLabel,
-              trend: primaryDelta.trend,
-            }
-          : {}),
-        sparklinePath: dateCols.length > 0 ? '/query/rows' : undefined,
-        sparklineKey: dateCols.length > 0 ? primary.name : undefined,
+        label: `Total ${humanizeColumnName(column.name)}`,
+        value: '—',
+        metric: { operation: 'sum', column: column.name, dateKey },
+        format: column.format,
+        sparklinePath: dateKey ? '/query/rows' : undefined,
+        sparklineKey: dateKey ? column.name : undefined,
       });
-    }
-    if (primary.avg !== undefined) {
-      kpiIds.push('kpi_avg');
-      components.push({
-        id: 'kpi_avg',
-        component: 'KpiCard',
-        label: `Avg ${humanizeColumnName(primary.name)}`,
-        value: primary.avg,
-        format: primary.format,
-      });
-    }
-    if (numericCols.length > 1) {
-      const second = numericCols[1];
-      if (second && second.sum !== undefined) {
-        kpiIds.push('kpi_second');
+      if (index === 0) {
+        kpiIds.push('kpi_avg');
         components.push({
-          id: 'kpi_second',
+          id: 'kpi_avg',
           component: 'KpiCard',
-          label: `Total ${humanizeColumnName(second.name)}`,
-          value: second.sum,
-          format: second.format,
+          label: `Avg ${humanizeColumnName(column.name)} per row`,
+          value: '—',
+          metric: { operation: 'average', column: column.name },
+          format: column.format,
         });
       }
     }
@@ -214,6 +195,7 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
       id: 'kpi_rows',
       component: 'KpiCard',
       label: 'Rows Returned',
+      metric: { operation: 'count' },
       value: input.rowCount,
       format: 'number',
       hint: input.truncated ? 'Capped at max row limit' : undefined,
@@ -274,6 +256,7 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
 
     if (
       splitCol &&
+      canSumMeasure(pickedMetrics[0]!.name, pickedMetrics[0]!.format) &&
       (hasDuplicateX || isStackedHint) &&
       (isStackedHint || pickedMetrics.length === 1)
     ) {
@@ -302,7 +285,7 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
       }
     }
 
-    if (!chartRows) {
+    if (!chartRows && pickedMetrics.every((c) => canSumMeasure(c.name, c.format))) {
       const grouped = aggregateRowsForChart(input.rows, dimensionCol.name, metricKeys);
       if (grouped.length !== input.rows.length) {
         if (isTimeSeries) {
@@ -331,7 +314,12 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
         if (pivotedLabel) return 'stacked_area';
         return 'line';
       }
-      if (pointCount <= 6 && seriesMeta.length === 1) return 'donut';
+      if (
+        pointCount <= 6 &&
+        seriesMeta.length === 1 &&
+        canSumMeasure(pickedMetrics[0]!.name, pickedMetrics[0]!.format)
+      )
+        return 'donut';
       if (pointCount > 10) return 'horizontal_bar';
       return 'bar';
     };
@@ -362,7 +350,10 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
 
   // 4. DataTable
   const fallbackToTable =
-    !shouldRenderChart && enabledBlocks.size === 1 && enabledBlocks.has('chart');
+    !shouldRenderChart &&
+    enabledBlocks.size === 1 &&
+    (enabledBlocks.has('chart') ||
+      (enabledBlocks.has('kpi') && kpiIds.every((id) => id === 'kpi_rows')));
   const shouldRenderTable =
     (enabledBlocks.has('table') || fallbackToTable) &&
     input.rows.length > 0 &&
@@ -638,6 +629,7 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
     meta: { title: input.title, tables: input.tables },
   };
 
+  components = deriveResultComponents(components, { ...input, chartRows: chartRows ?? undefined });
   const messages: A2uiServerMessage[] = [
     {
       version: A2UI_PROTOCOL_VERSION,

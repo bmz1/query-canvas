@@ -4,7 +4,7 @@ import type { A2uiClientAction } from '@chat-with-db/a2ui-catalog';
 import { Button } from '@/components/ui/button';
 import type { ConnectionSummary, DiscoveredSchema, SurfaceRecord } from '@/lib/types';
 import { cn } from '@/lib/utils';
-import { A2uiSurfaceView } from './a2ui/A2uiSurfaceRenderer';
+import { A2uiSurfaceView } from './a2ui/LazySurface';
 import type { EditableChartType } from './a2ui/ChartControls';
 import { MetricsTab } from './drawer/MetricsTab';
 import { ProtocolTab } from './drawer/ProtocolTab';

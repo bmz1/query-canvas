@@ -42,7 +42,7 @@ function parseClickHouseEnumValues(baseType: string): string[] | null {
 export function clickhouseQuery<T = Record<string, unknown>>(
   cfg: DatabaseConnectionConfig,
   sql: string,
-  options: { timeoutMs?: number; maxResultRows?: number } = {},
+  options: { signal?: AbortSignal; timeoutMs?: number; maxResultRows?: number } = {},
 ): Promise<ClickHouseJsonResponse<T>> {
   const timeoutMs = Math.max(500, Math.min(options.timeoutMs ?? 10_000, 60_000));
   const timeoutSec = Math.max(1, Math.ceil(timeoutMs / 1000));
@@ -51,6 +51,8 @@ export function clickhouseQuery<T = Record<string, unknown>>(
   const params = new URLSearchParams({
     database: cfg.database || 'default',
     default_format: 'JSON',
+    output_format_json_quote_decimals: '1',
+    output_format_json_quote_64bit_integers: '1',
     readonly: '1',
     max_execution_time: String(timeoutSec),
   });
@@ -76,12 +78,14 @@ export function clickhouseQuery<T = Record<string, unknown>>(
       method: 'POST',
       headers,
       timeout: timeoutMs,
+      signal: options.signal,
       ...(useTls ? { rejectUnauthorized: cfg.sslMode === 'verify-full' } : {}),
     };
 
     const transport = useTls ? https : http;
     const req = transport.request(reqOptions, (res) => {
       const chunks: Buffer[] = [];
+      res.on('error', reject);
       res.on('data', (chunk: Buffer) => chunks.push(chunk));
       res.on('end', () => {
         const body = Buffer.concat(chunks).toString('utf8');
@@ -109,11 +113,14 @@ export function clickhouseQuery<T = Record<string, unknown>>(
   });
 }
 
-async function auditClickHousePrivileges(cfg: DatabaseConnectionConfig): Promise<PrivilegeAudit> {
+async function auditClickHousePrivileges(
+  cfg: DatabaseConnectionConfig,
+  signal?: AbortSignal,
+): Promise<PrivilegeAudit> {
   const versionRes = await clickhouseQuery<{ version: string }>(
     cfg,
     'SELECT version() AS version',
-    { timeoutMs: 5000 },
+    { signal, timeoutMs: 5000 },
   );
   const serverVersion = versionRes.data[0]?.version ?? 'unknown';
 
@@ -121,6 +128,7 @@ async function auditClickHousePrivileges(cfg: DatabaseConnectionConfig): Promise
   let isSuperuser = false;
   try {
     const grantsRes = await clickhouseQuery<{ grant: string }>(cfg, 'SHOW GRANTS', {
+      signal,
       timeoutMs: 5000,
     });
     const writeRegex =
@@ -133,6 +141,7 @@ async function auditClickHousePrivileges(cfg: DatabaseConnectionConfig): Promise
       }
     }
   } catch {
+    signal?.throwIfAborted();
     // Restricted users may not have SHOW GRANTS permission; treat as read-only under readonly=1
   }
 
@@ -141,11 +150,12 @@ async function auditClickHousePrivileges(cfg: DatabaseConnectionConfig): Promise
     const roRes = await clickhouseQuery<{ value: string }>(
       cfg,
       "SELECT value FROM system.settings WHERE name = 'readonly'",
-      { timeoutMs: 5000 },
+      { signal, timeoutMs: 5000 },
     );
     const val = Number(roRes.data[0]?.value ?? 1);
     readonlySetting = Number.isFinite(val) && val > 0;
   } catch {
+    signal?.throwIfAborted();
     readonlySetting = true;
   }
 
@@ -161,12 +171,13 @@ async function auditClickHousePrivileges(cfg: DatabaseConnectionConfig): Promise
 
 export async function testClickHouseConnection(
   cfg: DatabaseConnectionConfig,
+  signal?: AbortSignal,
 ): Promise<ConnectionTestResult> {
   const started = performance.now();
   try {
-    await clickhouseQuery(cfg, 'SELECT 1', { timeoutMs: 5000 });
+    await clickhouseQuery(cfg, 'SELECT 1', { signal, timeoutMs: 5000 });
     const latencyMs = Math.round(performance.now() - started);
-    const audit = await auditClickHousePrivileges(cfg);
+    const audit = await auditClickHousePrivileges(cfg, signal);
     return { ok: true, latencyMs, audit };
   } catch (err) {
     return {
@@ -179,9 +190,10 @@ export async function testClickHouseConnection(
 
 export async function discoverClickHouseSchema(
   cfg: DatabaseConnectionConfig,
-  options: { profileSamples?: boolean; maxProfileTables?: number } = {},
+  options: { signal?: AbortSignal; profileSamples?: boolean; maxProfileTables?: number } = {},
 ): Promise<{ schema: DiscoveredSchema; audit: PrivilegeAudit }> {
-  const audit = await auditClickHousePrivileges(cfg);
+  const { signal } = options;
+  const audit = await auditClickHousePrivileges(cfg, signal);
   const dbName = escapeChString(cfg.database || 'default');
 
   const objectsRes = await clickhouseQuery<{
@@ -196,7 +208,7 @@ export async function discoverClickHouseSchema(
      FROM system.tables
      WHERE database = '${dbName}' AND is_temporary = 0
      ORDER BY database, name`,
-    { timeoutMs: 10_000 },
+    { signal, timeoutMs: 10_000 },
   );
 
   const columnsRes = await clickhouseQuery<{
@@ -214,7 +226,7 @@ export async function discoverClickHouseSchema(
      FROM system.columns
      WHERE database = '${dbName}'
      ORDER BY database, table, position`,
-    { timeoutMs: 10_000 },
+    { signal, timeoutMs: 10_000 },
   );
 
   const objectMap = new Map<string, DiscoveredObject>();
@@ -292,12 +304,13 @@ export async function discoverClickHouseSchema(
              FROM ${quoteIdent(obj.schemaName, 'clickhouse')}.${quoteIdent(obj.tableName, 'clickhouse')}
              WHERE ${quoteIdent(col.columnName, 'clickhouse')} IS NOT NULL
              LIMIT 13`,
-            { timeoutMs: 4000, maxResultRows: 13 },
+            { signal, timeoutMs: 4000, maxResultRows: 13 },
           );
           if (sampleRes.data.length > 0 && sampleRes.data.length <= 12) {
             col.sampleValues = sampleRes.data.map((r) => String(r.val));
           }
         } catch {
+          signal?.throwIfAborted();
           // Ignore individual column profiling failures cleanly
         }
       }
@@ -317,7 +330,7 @@ export async function discoverClickHouseSchema(
 export async function executeClickHouseReadOnlyQuery(
   cfg: DatabaseConnectionConfig,
   rawSql: string,
-  options: { maxRows?: number; timeoutMs?: number } = {},
+  options: { signal?: AbortSignal; maxRows?: number; timeoutMs?: number } = {},
 ): Promise<QueryExecutionResult> {
   const maxRows = options.maxRows ?? 1000;
   const timeoutMs = options.timeoutMs ?? 10_000;
@@ -330,6 +343,7 @@ export async function executeClickHouseReadOnlyQuery(
   const res = await clickhouseQuery<Record<string, unknown>>(cfg, check.sanitizedSql, {
     timeoutMs,
     maxResultRows: maxRows + 1,
+    signal: options.signal,
   });
   const executionMs = Math.max(1, Math.round(performance.now() - started));
 

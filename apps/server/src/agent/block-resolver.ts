@@ -1,3 +1,6 @@
+import type { StorageFailure } from '../db.js';
+import type { ProviderService } from '../llm/providers.js';
+import { Effect } from 'effect';
 import type { DeterministicSurfaceInput, SurfaceBlock } from '@chat-with-db/a2ui-catalog';
 import {
   getChoiceValue,
@@ -211,26 +214,23 @@ function isChartHint(val: string | undefined): val is Exclude<ChartHint, 'none'>
  * Only non-sensitive query metadata (column names, types, formats, distinctCount, rowCount)
  * is passed — zero raw database rows ever leave the server.
  */
-export async function resolveSurfacePresentation(params: {
+export const resolveSurfacePresentation = Effect.fn('Presentation.resolve')(function* (params: {
   userPrompt: string;
   rowCount: number;
   columns?: Array<{ name: string; semanticType: string; format: string; distinctCount?: number }>;
   modelChartHint?: ChartHint;
   modelViewMode?: ViewMode;
   modelComponents?: SurfaceBlock[];
-  signal?: AbortSignal;
-}): Promise<SurfacePresentationPlan> {
-  const { userPrompt, rowCount, columns, modelChartHint, modelViewMode, modelComponents, signal } =
-    params;
+}): Effect.fn.Return<SurfacePresentationPlan, StorageFailure, ProviderService> {
+  const { userPrompt, rowCount, columns, modelChartHint, modelViewMode, modelComponents } = params;
 
-  const decision = await runDecisionModel({
+  const decision = yield* runDecisionModel({
     state: {
       userPrompt,
       rowCount,
       columns: columns ?? [],
     },
     questions: PRESENTATION_QUESTIONS,
-    signal,
   });
 
   if (decision) {
@@ -345,4 +345,4 @@ export async function resolveSurfacePresentation(params: {
     chosenRepresentation: modelChartHint ?? fallbackBlocks?.join(' + ') ?? 'default',
     hasExplicitOverride: Boolean(wantsFullDashboard || modelChartHint || fallbackBlocks?.length),
   };
-}
+});

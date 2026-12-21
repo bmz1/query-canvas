@@ -1,7 +1,30 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useMatch, useNavigate } from '@tanstack/react-router';
 import { Code2, Maximize2, PanelLeft, Table2 } from 'lucide-react';
 import type { A2uiClientAction, A2uiServerMessage } from '@chat-with-db/a2ui-catalog';
+import {
+  deletionWarning,
+  resolveChatContext,
+  type Thread,
+  type Deletion,
+} from '@/lib/chat-context';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+  DialogDescription,
+  DialogFooter,
+} from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { api, consumeSsePost, sendA2uiActionStream } from '@/lib/api';
 import type {
@@ -20,15 +43,35 @@ import { groupConversationsByDate } from '@/lib/utils';
 import { toast } from 'sonner';
 import type { EditableChartType } from './components/a2ui/ChartControls';
 import { applyA2uiMessage } from './components/a2ui/data-model';
-import { AddDatabaseWizard } from './components/AddDatabaseWizard';
-import { ChartGalleryView } from './components/app/ChartGalleryView';
 import { Composer } from './components/app/Composer';
 import { Sidebar } from './components/app/Sidebar';
-import { ThreadMessageList } from './components/app/ThreadMessageList';
 import { WelcomeView } from './components/app/WelcomeView';
-import { CommandPalette } from './components/CommandPalette';
-import { RightDrawer, type DrawerTab } from './components/RightDrawer';
-import { SettingsModal } from './components/SettingsModal';
+import type { DrawerTab } from './components/RightDrawer';
+
+const AddDatabaseWizard = lazy(() =>
+  import('./components/AddDatabaseWizard').then((module) => ({
+    default: module.AddDatabaseWizard,
+  })),
+);
+const ChartGalleryView = lazy(() =>
+  import('./components/app/ChartGalleryView').then((module) => ({
+    default: module.ChartGalleryView,
+  })),
+);
+const SettingsModal = lazy(() =>
+  import('./components/SettingsModal').then((module) => ({ default: module.SettingsModal })),
+);
+const ThreadMessageList = lazy(() =>
+  import('./components/app/ThreadMessageList').then((module) => ({
+    default: module.ThreadMessageList,
+  })),
+);
+const RightDrawer = lazy(() =>
+  import('./components/RightDrawer').then((module) => ({ default: module.RightDrawer })),
+);
+const CommandPalette = lazy(() =>
+  import('./components/CommandPalette').then((module) => ({ default: module.CommandPalette })),
+);
 
 const SELECTED_MODEL_KEY = 'qc_selected_model';
 const DEFAULT_OPENROUTER_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
@@ -64,11 +107,18 @@ export function App() {
   // Data state
   const [settings, setSettings] = useState<SettingsResponse | null>(null);
   const [connections, setConnections] = useState<ConnectionSummary[]>([]);
-  const [activeConnectionId, setActiveConnectionId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [schema, setSchema] = useState<DiscoveredSchema | null>(null);
   const [starters, setStarters] = useState<Array<{ label: string; prompt: string }>>([]);
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
-  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+  const [thread, setThread] = useState<Thread | null>(null);
+  const { activeConnectionId, activeConversationId, pendingNavigation } = resolveChatContext(
+    thread,
+    selectedId,
+    routeThreadId,
+  );
+  const [deletion, setDeletion] = useState<Deletion | null>(null);
+  const [deleting, setDeleting] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [surfaces, setSurfaces] = useState<SurfaceRecord[]>([]);
   const [artifacts, setArtifacts] = useState<SurfaceRecord[]>([]);
@@ -185,7 +235,7 @@ export function App() {
   const loadConnections = useCallback(async () => {
     const res = await api.listConnections();
     setConnections(res.connections);
-    setActiveConnectionId((prev) => {
+    setSelectedId((prev) => {
       if (prev && res.connections.some((c) => c.id === prev)) return prev;
       return res.connections[0]?.id ?? null;
     });
@@ -286,82 +336,90 @@ export function App() {
     loadAnthropicModels,
   ]);
 
-  useEffect(() => {
-    if (!activeConnectionId) {
-      setSchema(null);
-      setStarters([]);
-      return;
-    }
-    api
+  useLayoutEffect(() => {
+    setSchema(null);
+    setStarters([]);
+    if (!activeConnectionId) return;
+    let current = true;
+    void api
       .getSchema(activeConnectionId)
-      .then(setSchema)
-      .catch(() => setSchema(null));
-    api
+      .then((value) => {
+        if (current) setSchema(value);
+      })
+      .catch(() => {});
+    void api
       .getStarters(activeConnectionId)
-      .then((r) => setStarters(r.starters))
-      .catch(() => setStarters([]));
+      .then((result) => {
+        if (current) setStarters(result.starters);
+      })
+      .catch(() => {});
+    return () => {
+      current = false;
+    };
   }, [activeConnectionId]);
 
-  const openConversation = useCallback(
-    async (id: string) => {
-      try {
-        const res = await api.getConversation(id);
-        setActiveConversationId(res.conversation.id);
-        setActiveConnectionId(res.conversation.connectionId);
+  const resetChat = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    justCreatedConvIdRef.current = null;
+    setIsStreaming(false);
+    setStreamingMsgKey(null);
+    setThread(null);
+    setMessages([]);
+    setSurfaces([]);
+    setPrompt('');
+    setMentionQuery(null);
+    setActiveDrawerSurfaceId(null);
+    setDrawerOpen(false);
+    setSqlDraft('');
+  }, []);
+
+  const handleNewChat = useCallback(() => {
+    resetChat();
+    if (routeThreadId || isGalleryView) void navigate({ to: '/' });
+    setTimeout(() => textareaRef.current?.focus(), 40);
+  }, [resetChat, navigate, routeThreadId, isGalleryView]);
+
+  const selectConnection = (id: string) => {
+    if (id === activeConnectionId && !pendingNavigation) return;
+    handleNewChat();
+    setSelectedId(id);
+  };
+
+  useLayoutEffect(() => {
+    // The initial send has already created the thread and started its stream.
+    if (routeThreadId && justCreatedConvIdRef.current === routeThreadId) {
+      justCreatedConvIdRef.current = null;
+      return;
+    }
+    resetChat();
+    if (isGalleryView || !routeThreadId) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    void api
+      .getConversation(routeThreadId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setThread(res.conversation);
+        setSelectedId(res.conversation.connectionId);
         setProvider(res.conversation.modelProvider);
         setModel(res.conversation.modelName);
         setMessages(res.messages);
         setSurfaces(res.surfaces);
         setActiveDrawerSurfaceId(res.surfaces[res.surfaces.length - 1]?.surfaceId ?? null);
-        return true;
-      } catch (err) {
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
         toast.error(err instanceof Error ? err.message : 'Conversation not found');
-        setActiveConversationId(null);
-        setMessages([]);
-        setSurfaces([]);
-        navigate({ to: '/', replace: true });
-        return false;
-      }
-    },
-    [navigate],
-  );
+        void navigate({ to: '/', replace: true });
+      })
+      .finally(() => {
+        if (abortRef.current === controller) abortRef.current = null;
+      });
+    return () => controller.abort();
+  }, [routeThreadId, isGalleryView, resetChat, navigate]);
 
-  const handleNewChat = useCallback(
-    (opts?: { skipNavigate?: boolean }) => {
-      abortRef.current?.abort();
-      setIsStreaming(false);
-      setStreamingMsgKey(null);
-      setActiveConversationId(null);
-      setMessages([]);
-      setSurfaces([]);
-      setPrompt('');
-      if (!opts?.skipNavigate && (routeThreadId || isGalleryView)) navigate({ to: '/' });
-      setTimeout(() => textareaRef.current?.focus(), 40);
-    },
-    [navigate, routeThreadId, isGalleryView],
-  );
-
-  useEffect(() => {
-    if (isGalleryView) return;
-    if (!routeThreadId) {
-      if (activeConversationId !== null && !isStreaming) handleNewChat({ skipNavigate: true });
-      return;
-    }
-    if (justCreatedConvIdRef.current === routeThreadId) {
-      justCreatedConvIdRef.current = null;
-      return;
-    }
-    if (routeThreadId !== activeConversationId && !isStreaming) {
-      void openConversation(routeThreadId);
-    }
-  }, [
-    isGalleryView,
-    routeThreadId,
-    activeConversationId,
-    isStreaming,
-    openConversation,
-    handleNewChat,
-  ]);
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     if (isGalleryView) {
@@ -391,22 +449,28 @@ export function App() {
   }, [handleNewChat]);
 
   const handleQuickConnectSample = async () => {
+    if (abortRef.current) return;
+    const controller = new AbortController();
+    abortRef.current = controller;
     setConnectingSample(true);
     try {
       const res = await api.connectSample();
       await loadConnections();
-      setActiveConnectionId(res.connection.id);
-      setSchema(res.schema);
+      if (controller.signal.aborted) return;
+      setSelectedId(res.connection.id);
+
       toast.success('Connected to Northstar Cloud (Sample)');
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Failed to connect sample DB');
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setConnectingSample(false);
     }
   };
 
   const runStreamTurn = async (
     convId: string,
+    controller: AbortController,
     mode: { kind: 'prompt'; text: string } | { kind: 'action'; action: A2uiClientAction },
   ) => {
     const nonce = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
@@ -440,8 +504,6 @@ export function App() {
       },
     ]);
 
-    const controller = new AbortController();
-    abortRef.current = controller;
     let draftSurface: SurfaceRecord | null = null;
     let hasPendingSurfaceFlush = false;
     let flushedSurfaceId: string | null = null;
@@ -475,6 +537,7 @@ export function App() {
     };
 
     const onEvent = (event: string, data: unknown) => {
+      if (controller.signal.aborted) return;
       if (event === 'agent_step') {
         const step = data as AgentStep;
         setMessages((prev) =>
@@ -560,9 +623,11 @@ export function App() {
       } else {
         await sendA2uiActionStream(convId, mode.action, { onEvent, signal: controller.signal });
       }
+      if (controller.signal.aborted) return;
       flushPendingSurface();
-      if (!receivedDone && !controller.signal.aborted) {
-        const refreshed = await api.getConversation(convId);
+      if (!receivedDone) {
+        const refreshed = await api.getConversation(convId, controller.signal);
+        if (controller.signal.aborted) return;
         setMessages(refreshed.messages);
         setSurfaces(refreshed.surfaces);
       }
@@ -571,24 +636,26 @@ export function App() {
       if (!controller.signal.aborted)
         toast.error(err instanceof Error ? err.message : 'Chat stream failed');
     } finally {
-      setMessages((prev) =>
-        prev.filter(
-          (m) =>
-            m.clientKey !== tempAssistantKey ||
-            m.contentMarkdown.length > 0 ||
-            m.agentSteps.length > 0 ||
-            flushedSurfaceId !== null,
-        ),
-      );
-      setIsStreaming(false);
-      setStreamingMsgKey(null);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        setMessages((prev) =>
+          prev.filter(
+            (m) =>
+              m.clientKey !== tempAssistantKey ||
+              m.contentMarkdown.length > 0 ||
+              m.agentSteps.length > 0 ||
+              flushedSurfaceId !== null,
+          ),
+        );
+        setIsStreaming(false);
+        setStreamingMsgKey(null);
+        abortRef.current = null;
+      }
     }
   };
 
   const handleSend = async (overrideText?: string) => {
     const text = (overrideText ?? prompt).trim();
-    if (!text || isStreaming) return;
+    if (!text || isStreaming || abortRef.current || pendingNavigation || isGalleryView) return;
     if (!activeConnection) {
       setWizardOpen(true);
       return;
@@ -614,30 +681,51 @@ export function App() {
     setMentionQuery(null);
     if (textareaRef.current) textareaRef.current.style.height = 'auto';
 
+    const controller = new AbortController();
+    abortRef.current = controller;
     let convId = activeConversationId;
     if (!convId) {
       try {
-        const created = await api.createConversation({
-          connectionId: activeConnection.id,
-          modelProvider: provider,
-          modelName: model,
-        });
+        setIsStreaming(true);
+        const created = await api.createConversation(
+          {
+            connectionId: activeConnection.id,
+            modelProvider: provider,
+            modelName: model,
+          },
+          controller.signal,
+        );
+        controller.signal.throwIfAborted();
         convId = created.conversation.id;
         justCreatedConvIdRef.current = convId;
-        setActiveConversationId(convId);
+        setThread(created.conversation);
         navigate({ to: '/t/$threadId', params: { threadId: convId }, replace: true });
       } catch (err) {
-        toast.error(err instanceof Error ? err.message : 'Failed to create conversation');
+        if (abortRef.current !== controller) return;
+        abortRef.current = null;
+        setIsStreaming(false);
+        setPrompt(text);
+        if (!controller.signal.aborted)
+          toast.error(err instanceof Error ? err.message : 'Failed to create conversation');
         return;
       }
     }
 
-    await runStreamTurn(convId, { kind: 'prompt', text });
+    await runStreamTurn(convId, controller, { kind: 'prompt', text });
   };
 
   const handleA2uiAction = async (action: A2uiClientAction) => {
-    if (!activeConversationId || isStreaming) return;
-    await runStreamTurn(activeConversationId, { kind: 'action', action });
+    if (
+      !activeConversationId ||
+      isStreaming ||
+      abortRef.current ||
+      pendingNavigation ||
+      isGalleryView
+    )
+      return;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    await runStreamTurn(activeConversationId, controller, { kind: 'action', action });
   };
 
   const handleTogglePin = async (surface: SurfaceRecord) => {
@@ -670,20 +758,20 @@ export function App() {
     try {
       const res = await api.refreshSurface(surface.surfaceId);
       const nextUpdatedAt = res.updatedAt ?? new Date().toISOString();
-      setSurfaces((prev) =>
-        prev.map((s) =>
+      const applyRefresh = (records: SurfaceRecord[]) =>
+        records.map((s) =>
           s.surfaceId === surface.surfaceId
-            ? { ...s, dataModel: res.dataModel, updatedAt: nextUpdatedAt }
+            ? {
+                ...s,
+                dataModel: res.dataModel,
+                components: res.components ?? s.components,
+                messages: res.messages ?? s.messages,
+                updatedAt: nextUpdatedAt,
+              }
             : s,
-        ),
-      );
-      setArtifacts((prev) =>
-        prev.map((a) =>
-          a.surfaceId === surface.surfaceId
-            ? { ...a, dataModel: res.dataModel, updatedAt: nextUpdatedAt }
-            : a,
-        ),
-      );
+        );
+      setSurfaces(applyRefresh);
+      setArtifacts(applyRefresh);
       return true;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Refresh failed');
@@ -746,17 +834,28 @@ export function App() {
     [],
   );
   const stableOnOpenInCanvas = useCallback((s: SurfaceRecord) => {
+    if (s.connectionId) {
+      setSelectedId(s.connectionId);
+      setSqlDraft('');
+    }
     setActiveDrawerSurfaceId(s.surfaceId);
     setDrawerTab('canvas');
     setDrawerOpen(true);
   }, []);
   const stableOnInspectJson = useCallback((s: SurfaceRecord) => {
+    if (s.connectionId) {
+      setSelectedId(s.connectionId);
+      setSqlDraft('');
+    }
     setActiveDrawerSurfaceId(s.surfaceId);
     setDrawerTab('protocol');
     setDrawerOpen(true);
   }, []);
   const stableOnOpenSqlEditor = useCallback((sql: string, connectionId?: string) => {
-    if (connectionId) setActiveConnectionId(connectionId);
+    if (connectionId) {
+      setSelectedId(connectionId);
+      setActiveDrawerSurfaceId(null);
+    }
     setSqlDraft(sql);
     setDrawerTab('sql');
     setDrawerOpen(true);
@@ -935,24 +1034,21 @@ export function App() {
         connections={connections}
         activeConnection={activeConnection}
         activeConnectionId={activeConnectionId}
-        onSelectConnection={setActiveConnectionId}
-        onDeleteConnection={async (conn) => {
-          await api.deleteConnection(conn.id);
-          await loadConnections();
-          await loadConversations();
-          await loadArtifacts();
-          toast.success(`Removed ${conn.name}`);
-        }}
+        onSelectConnection={selectConnection}
+        onDeleteConnection={(conn) =>
+          setDeletion({ kind: 'connection', id: conn.id, name: conn.name })
+        }
         onOpenWizard={() => setWizardOpen(true)}
         groupedConversations={groupedConversations}
         activeConversationId={activeConversationId}
         onSelectConversation={(id) => navigate({ to: '/t/$threadId', params: { threadId: id } })}
-        onDeleteConversation={async (id) => {
-          await api.deleteConversation(id);
-          if (activeConversationId === id) handleNewChat();
-          await loadConversations();
-          await loadArtifacts();
-        }}
+        onDeleteConversation={(id) =>
+          setDeletion({
+            kind: 'chat',
+            id,
+            name: conversations.find((c) => c.id === id)?.title ?? 'Chat',
+          })
+        }
         savedCount={artifacts.length}
         isGalleryActive={isGalleryView}
         onOpenGallery={() => navigate({ to: '/gallery' })}
@@ -1021,24 +1117,36 @@ export function App() {
         )}
 
         {isGalleryView ? (
-          <ChartGalleryView
-            artifacts={artifacts}
-            layout={galleryLayout}
-            onLayoutChange={handleGalleryLayoutChange}
-            refreshingSurfaceIds={refreshingSurfaceIds}
-            isRefreshingAll={isRefreshingAll}
-            onRefresh={stableOnRefresh}
-            onRefreshAll={(targets) => void handleRefreshAll(targets)}
-            onTogglePin={stableOnTogglePin}
-            onOpenThread={(convId) =>
-              navigate({ to: '/t/$threadId', params: { threadId: convId } })
+          <Suspense
+            fallback={
+              <div className="m-auto text-sm text-muted-foreground" role="status">
+                Loading gallery…
+              </div>
             }
-            onOpenSqlEditor={stableOnOpenSqlEditor}
-            onInspectJson={stableOnInspectJson}
-            onOpenInCanvas={stableOnOpenInCanvas}
-            onUpdateChartSpec={stableOnUpdateChartSpec}
-            onBackToChat={() => handleNewChat()}
-          />
+          >
+            <ChartGalleryView
+              artifacts={artifacts}
+              layout={galleryLayout}
+              onLayoutChange={handleGalleryLayoutChange}
+              refreshingSurfaceIds={refreshingSurfaceIds}
+              isRefreshingAll={isRefreshingAll}
+              onRefresh={stableOnRefresh}
+              onRefreshAll={(targets) => void handleRefreshAll(targets)}
+              onTogglePin={stableOnTogglePin}
+              onOpenThread={(convId) =>
+                navigate({ to: '/t/$threadId', params: { threadId: convId } })
+              }
+              onOpenSqlEditor={stableOnOpenSqlEditor}
+              onInspectJson={stableOnInspectJson}
+              onOpenInCanvas={stableOnOpenInCanvas}
+              onUpdateChartSpec={stableOnUpdateChartSpec}
+              onBackToChat={() => handleNewChat()}
+            />
+          </Suspense>
+        ) : pendingNavigation ? (
+          <div className="m-auto text-sm text-muted-foreground" role="status">
+            Loading chat…
+          </div>
         ) : isNewChatView ? (
           <WelcomeView
             activeConnection={activeConnection}
@@ -1051,115 +1159,225 @@ export function App() {
           />
         ) : (
           <>
-            <ThreadMessageList
-              messages={messages}
-              surfaceByMessageId={surfaceByMessageId}
-              isStreaming={isStreaming}
-              streamingMsgKey={streamingMsgKey}
-              isCanvasOpen={isCanvasOpen}
-              activeDrawerSurfaceId={activeDrawerSurface?.surfaceId}
-              refreshingSurfaceIds={refreshingSurfaceIds}
-              copiedId={copiedId}
-              onCopyMessage={(id, text) => {
-                void navigator.clipboard.writeText(text).then(() => {
-                  setCopiedId(id);
-                  setTimeout(() => setCopiedId(null), 1400);
-                });
-              }}
-              onSelectDrawerSurface={setActiveDrawerSurfaceId}
-              onAction={stableOnAction}
-              onFollowUp={stableOnFollowUp}
-              onTogglePin={stableOnTogglePin}
-              onRefresh={stableOnRefresh}
-              onOpenInCanvas={stableOnOpenInCanvas}
-              onInspectJson={stableOnInspectJson}
-              onOpenSqlEditor={stableOnOpenSqlEditor}
-              onUpdateChartSpec={stableOnUpdateChartSpec}
-            />
+            <Suspense
+              fallback={
+                <div className="m-auto text-sm text-muted-foreground" role="status">
+                  Loading chat…
+                </div>
+              }
+            >
+              <ThreadMessageList
+                messages={messages}
+                surfaceByMessageId={surfaceByMessageId}
+                isStreaming={isStreaming}
+                streamingMsgKey={streamingMsgKey}
+                isCanvasOpen={isCanvasOpen}
+                activeDrawerSurfaceId={activeDrawerSurface?.surfaceId}
+                refreshingSurfaceIds={refreshingSurfaceIds}
+                copiedId={copiedId}
+                onCopyMessage={(id, text) => {
+                  void navigator.clipboard.writeText(text).then(() => {
+                    setCopiedId(id);
+                    setTimeout(() => setCopiedId(null), 1400);
+                  });
+                }}
+                onSelectDrawerSurface={setActiveDrawerSurfaceId}
+                onAction={stableOnAction}
+                onFollowUp={stableOnFollowUp}
+                onTogglePin={stableOnTogglePin}
+                onRefresh={stableOnRefresh}
+                onOpenInCanvas={stableOnOpenInCanvas}
+                onInspectJson={stableOnInspectJson}
+                onOpenSqlEditor={stableOnOpenSqlEditor}
+                onUpdateChartSpec={stableOnUpdateChartSpec}
+              />
+            </Suspense>
             <div className="px-4 sm:px-6 pb-3 pt-2 shrink-0">{composerElement('docked')}</div>
           </>
         )}
       </div>
 
-      <RightDrawer
-        open={drawerOpen}
-        tab={drawerTab}
-        onTabChange={setDrawerTab}
-        onClose={() => setDrawerOpen(false)}
-        connection={activeConnection}
-        schema={schema}
-        onSchemaUpdated={setSchema}
-        onInsertMention={(text) => {
-          setPrompt((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${text}`);
-          textareaRef.current?.focus();
+      {drawerOpen && (
+        <Suspense
+          fallback={
+            <div className="m-auto text-sm text-muted-foreground" role="status">
+              Loading panel…
+            </div>
+          }
+        >
+          <RightDrawer
+            key={activeConnectionId}
+            open={drawerOpen}
+            tab={drawerTab}
+            onTabChange={setDrawerTab}
+            onClose={() => setDrawerOpen(false)}
+            connection={activeConnection}
+            schema={schema}
+            onSchemaUpdated={setSchema}
+            onInsertMention={(text) => {
+              setPrompt((prev) => `${prev}${prev && !prev.endsWith(' ') ? ' ' : ''}${text}`);
+              textareaRef.current?.focus();
+            }}
+            sqlDraft={sqlDraft}
+            onSqlDraftChange={setSqlDraft}
+            activeSurface={activeDrawerSurface}
+            onAction={isGalleryView ? undefined : stableOnAction}
+            onFollowUp={isGalleryView ? undefined : stableOnFollowUp}
+            onTogglePin={stableOnTogglePin}
+            onRefreshSurface={stableOnRefresh}
+            isRefreshingSurface={Boolean(
+              activeDrawerSurface && refreshingSurfaceIds.has(activeDrawerSurface.surfaceId),
+            )}
+            onUpdateChartSpec={stableOnUpdateChartSpec}
+          />
+        </Suspense>
+      )}
+
+      <Dialog
+        open={Boolean(deletion)}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setDeletion(null);
         }}
-        sqlDraft={sqlDraft}
-        onSqlDraftChange={setSqlDraft}
-        activeSurface={activeDrawerSurface}
-        onAction={stableOnAction}
-        onFollowUp={stableOnFollowUp}
-        onTogglePin={stableOnTogglePin}
-        onRefreshSurface={stableOnRefresh}
-        isRefreshingSurface={Boolean(
-          activeDrawerSurface && refreshingSurfaceIds.has(activeDrawerSurface.surfaceId),
+      >
+        {deletion && (
+          <DialogContent className="max-w-md" hideClose>
+            <DialogHeader>
+              <DialogTitle className="break-words">
+                {deletion.kind === 'connection' ? 'Remove connection' : 'Delete chat'} “
+                {deletion.name}”?
+              </DialogTitle>
+              <DialogDescription>{deletionWarning(deletion, artifacts)}</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+              <Button variant="outline" disabled={deleting} onClick={() => setDeletion(null)}>
+                Cancel
+              </Button>
+              <Button
+                variant="destructive"
+                disabled={deleting}
+                onClick={async () => {
+                  setDeleting(true);
+                  try {
+                    if (deletion.kind === 'connection') {
+                      await api.deleteConnection(deletion.id);
+                      if (activeConnectionId === deletion.id) handleNewChat();
+                    } else {
+                      await api.deleteConversation(deletion.id);
+                      if (routeThreadId === deletion.id) handleNewChat();
+                    }
+                    setDeletion(null);
+                    await Promise.all([loadConnections(), loadConversations(), loadArtifacts()]);
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error ? error.message : 'Unable to update workspace',
+                    );
+                  } finally {
+                    setDeleting(false);
+                  }
+                }}
+              >
+                {deletion.kind === 'connection' ? 'Remove connection' : 'Delete chat'}
+              </Button>
+            </DialogFooter>
+          </DialogContent>
         )}
-        onUpdateChartSpec={stableOnUpdateChartSpec}
-      />
+      </Dialog>
 
-      <AddDatabaseWizard
-        open={wizardOpen}
-        onOpenChange={setWizardOpen}
-        onConnected={async (conn) => {
-          await loadConnections();
-          setActiveConnectionId(conn.id);
-          handleNewChat();
-        }}
-      />
+      {wizardOpen && (
+        <Suspense
+          fallback={
+            <div
+              className="fixed z-50 top-4 right-4 rounded-md bg-popover shadow px-4 py-2 text-sm text-muted-foreground"
+              role="status"
+            >
+              Loading database setup…
+            </div>
+          }
+        >
+          <AddDatabaseWizard
+            open={wizardOpen}
+            onOpenChange={setWizardOpen}
+            onConnected={async (conn) => {
+              await loadConnections();
+              setSelectedId(conn.id);
+              handleNewChat();
+            }}
+          />
+        </Suspense>
+      )}
 
-      <SettingsModal
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        settings={settings}
-        openRouterModels={activeOpenRouterModels}
-        geminiModels={geminiModels}
-        openaiModels={openaiModels}
-        anthropicModels={anthropicModels}
-        loadingOpenRouter={loadingOpenRouter}
-        loadingGemini={loadingGemini}
-        loadingOpenai={loadingOpenai}
-        loadingAnthropic={loadingAnthropic}
-        isDark={isDark}
-        onToggleTheme={() => setIsDark((d) => !d)}
-        onRefreshOpenRouter={() => void loadOpenRouterModels(true)}
-        onRefreshGemini={() => void loadGeminiModels(true)}
-        onRefreshOpenai={() => void loadOpenaiModels(true)}
-        onRefreshAnthropic={() => void loadAnthropicModels(true)}
-        onSaved={() => {
-          void loadSettings();
-          void loadGeminiModels(true);
-          void loadOpenaiModels(true);
-          void loadAnthropicModels(true);
-        }}
-      />
+      {settingsOpen && (
+        <Suspense
+          fallback={
+            <div
+              className="fixed z-50 top-4 right-4 rounded-md bg-popover shadow px-4 py-2 text-sm text-muted-foreground"
+              role="status"
+            >
+              Loading settings…
+            </div>
+          }
+        >
+          <SettingsModal
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            settings={settings}
+            openRouterModels={activeOpenRouterModels}
+            geminiModels={geminiModels}
+            openaiModels={openaiModels}
+            anthropicModels={anthropicModels}
+            loadingOpenRouter={loadingOpenRouter}
+            loadingGemini={loadingGemini}
+            loadingOpenai={loadingOpenai}
+            loadingAnthropic={loadingAnthropic}
+            isDark={isDark}
+            onToggleTheme={() => setIsDark((d) => !d)}
+            onRefreshOpenRouter={() => void loadOpenRouterModels(true)}
+            onRefreshGemini={() => void loadGeminiModels(true)}
+            onRefreshOpenai={() => void loadOpenaiModels(true)}
+            onRefreshAnthropic={() => void loadAnthropicModels(true)}
+            onSaved={() => {
+              void loadSettings();
+              void loadGeminiModels(true);
+              void loadOpenaiModels(true);
+              void loadAnthropicModels(true);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <CommandPalette
-        open={commandOpen}
-        onOpenChange={setCommandOpen}
-        connections={connections}
-        conversations={conversations}
-        isDark={isDark}
-        onNewChat={() => handleNewChat()}
-        onOpenGallery={() => navigate({ to: '/gallery' })}
-        onAddDatabase={() => setWizardOpen(true)}
-        onSelectConnection={setActiveConnectionId}
-        onSelectConversation={(id) => navigate({ to: '/t/$threadId', params: { threadId: id } })}
-        onOpenDrawer={(t) => {
-          setDrawerTab(t);
-          setDrawerOpen(true);
-        }}
-        onOpenSettings={() => setSettingsOpen(true)}
-        onToggleTheme={() => setIsDark((d) => !d)}
-      />
+      {commandOpen && (
+        <Suspense
+          fallback={
+            <div
+              className="fixed z-50 top-4 right-4 rounded-md bg-popover shadow px-4 py-2 text-sm text-muted-foreground"
+              role="status"
+            >
+              Loading commands…
+            </div>
+          }
+        >
+          <CommandPalette
+            open={commandOpen}
+            onOpenChange={setCommandOpen}
+            connections={connections}
+            conversations={conversations}
+            isDark={isDark}
+            onNewChat={() => handleNewChat()}
+            onOpenGallery={() => navigate({ to: '/gallery' })}
+            onAddDatabase={() => setWizardOpen(true)}
+            onSelectConnection={selectConnection}
+            onSelectConversation={(id) =>
+              navigate({ to: '/t/$threadId', params: { threadId: id } })
+            }
+            onOpenDrawer={(t) => {
+              setDrawerTab(t);
+              setDrawerOpen(true);
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onToggleTheme={() => setIsDark((d) => !d)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

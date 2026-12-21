@@ -23,12 +23,12 @@ interface SidebarProps {
   activeConnection: ConnectionSummary | null;
   activeConnectionId: string | null;
   onSelectConnection: (id: string) => void;
-  onDeleteConnection: (conn: ConnectionSummary) => Promise<void>;
+  onDeleteConnection: (conn: ConnectionSummary) => void;
   onOpenWizard: () => void;
   groupedConversations: Array<[string, ConversationSummary[]]>;
   activeConversationId: string | null;
   onSelectConversation: (id: string) => void;
-  onDeleteConversation: (id: string) => Promise<void>;
+  onDeleteConversation: (id: string) => void;
   savedCount: number;
   isGalleryActive: boolean;
   onOpenGallery: () => void;
@@ -192,9 +192,9 @@ export function Sidebar({
                     </span>
                     <button
                       type="button"
-                      onClick={async (e) => {
+                      onClick={(e) => {
                         e.stopPropagation();
-                        await onDeleteConnection(conn);
+                        onDeleteConnection(conn);
                       }}
                       className="hidden group-hover:inline-flex p-0.5 hover:text-destructive cursor-pointer"
                       title="Remove"
@@ -247,9 +247,9 @@ export function Sidebar({
                   <span className="truncate flex-1">{conv.title}</span>
                   <button
                     type="button"
-                    onClick={async (e) => {
+                    onClick={(e) => {
                       e.stopPropagation();
-                      await onDeleteConversation(conv.id);
+                      onDeleteConversation(conv.id);
                     }}
                     className="opacity-0 group-hover:opacity-100 p-0.5 text-muted-foreground hover:text-destructive cursor-pointer"
                     aria-label="Delete chat"

@@ -51,7 +51,7 @@ export async function auditPrivileges(client: pg.PoolClient): Promise<PrivilegeA
 
 export async function discoverSchema(
   client: pg.PoolClient,
-  options: { profileSamples?: boolean; maxProfileTables?: number } = {},
+  options: { signal?: AbortSignal; profileSamples?: boolean; maxProfileTables?: number } = {},
 ): Promise<DiscoveredSchema> {
   const objectsRes = await client.query<{
     schema_name: string;
@@ -245,6 +245,7 @@ export async function discoverSchema(
       );
       for (const col of textCols.slice(0, 4)) {
         try {
+          await client.query('SAVEPOINT profile_column');
           const sampleRes = await client.query<{ val: string }>(
             `SELECT DISTINCT ${quoteIdent(col.columnName)}::text AS val
              FROM ${quoteIdent(obj.schemaName)}.${quoteIdent(obj.tableName)}
@@ -255,8 +256,11 @@ export async function discoverSchema(
             col.sampleValues = sampleRes.rows.map((r) => r.val);
           }
         } catch {
-          // Ignore individual column profiling failures cleanly
+          options.signal?.throwIfAborted();
+          // A denied sample must not leave the discovery transaction aborted.
+          await client.query('ROLLBACK TO SAVEPOINT profile_column');
         }
+        await client.query('RELEASE SAVEPOINT profile_column');
       }
     }
   }
@@ -385,8 +389,6 @@ export function serializeSchemaForLlm(
       if (c.fkTarget) flags.push(`FK -> ${c.fkTarget}`);
       if (!c.isNullable) flags.push('NOT NULL');
       if (c.enumValues?.length) flags.push(`enum[${c.enumValues.join(', ')}]`);
-      else if (c.sampleValues?.length)
-        flags.push(`values[${c.sampleValues.slice(0, 8).join(', ')}]`);
       const cDesc = c.description || c.comment;
       lines.push(
         `- ${c.columnName}: ${c.dataType}${flags.length ? ` (${flags.join(', ')})` : ''}${cDesc ? ` — ${cDesc}` : ''}`,

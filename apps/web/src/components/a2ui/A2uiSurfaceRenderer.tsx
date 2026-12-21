@@ -2,10 +2,10 @@ import { memo, useMemo, useState } from 'react';
 import { Sparkles, X } from 'lucide-react';
 import {
   A2UI_PROTOCOL_VERSION,
+  deriveResultComponents,
   evaluateCondition,
   resolveDynamic,
   resolvePointer,
-  setPointer,
   type A2uiActionSpec,
   type A2uiClientAction,
   type A2uiComponent,
@@ -106,8 +106,9 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
   const [localPatch, setLocalPatch] = useState<Record<string, unknown>>({});
 
   const dataModel = useMemo(
-    () => deriveEffectiveDataModel(surface.dataModel, localPatch, globalDateRange),
-    [surface.dataModel, localPatch, globalDateRange],
+    () =>
+      deriveEffectiveDataModel(surface.dataModel, localPatch, globalDateRange, surface.components),
+    [surface.dataModel, localPatch, globalDateRange, surface.components],
   );
   const activeSelection = resolvePointer(dataModel, '/filters/selection') as
     | CrossFilterSelection
@@ -116,9 +117,14 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
 
   const byId = useMemo(() => {
     const map = new Map<string, A2uiComponent>();
-    for (const c of surface.components) map.set(c.id, c);
+    const query = dataModel.query as Parameters<typeof deriveResultComponents>[1] | undefined;
+    const components =
+      query && Array.isArray(query.rows)
+        ? deriveResultComponents(surface.components, query)
+        : surface.components;
+    for (const c of components) map.set(c.id, c);
     return map;
-  }, [surface.components]);
+  }, [surface.components, dataModel]);
 
   if (surface.components.length === 0) {
     return <A2uiSurfaceSkeleton />;
@@ -145,7 +151,7 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
   };
 
   const updateLocalPath = (path: string, value: unknown) => {
-    setLocalPatch((prev) => setPointer({ ...surface.dataModel, ...prev }, path, value));
+    setLocalPatch((prev) => ({ ...prev, [path]: value }));
   };
 
   const renderNode = (id: string, depth = 0): React.ReactNode => {
@@ -376,7 +382,7 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
               <X className="h-3 w-3" />
             </button>
           </span>
-          {onAction && (
+          {onAction && resolvePointer(dataModel, '/meta/privacyMode') === 'sample_rows' && (
             <button
               type="button"
               onClick={() =>

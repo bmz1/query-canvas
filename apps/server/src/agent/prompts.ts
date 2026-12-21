@@ -3,7 +3,6 @@ import type { DatabaseEngine, DiscoveredObject } from '@chat-with-db/db-core';
 export const TOOL_LABELS: Record<string, string> = {
   inspect_schema: 'Inspecting table schema',
   execute_readonly_sql: 'Running read-only SQL',
-  render_a2ui_surface: 'Composing A2UI surface',
 };
 
 export function extractMentions(text: string): string[] {
@@ -46,9 +45,9 @@ ${dialectRules}
     - ONLY use the full dashboard \`["sql", "kpi", "chart", "table", "followUps"]\` when the user asks for a **dashboard, overview, scaffold, report, or full breakdown**.
   - Set \`viewMode\` to match (\`"dashboard"\`, \`"chart_only"\`, \`"table_only"\`, \`"kpi_only"\`, or \`"custom"\`).
 - The app AUTOMATICALLY builds and streams the interactive A2UI v1.0 dashboard (KPI cards, chart, SQL inspector, DataTable, and follow-ups) the instant \`execute_readonly_sql\` returns.
-- Do NOT write JSON, SQL code blocks, or giant tables in your final answer — just write a crisp 2-3 sentence executive summary citing the key numbers/takeaways.
+- Do NOT write JSON, SQL code blocks, or giant tables in your final answer — write a short summary using only information available in tool responses.
 
-PRIVACY MODE: ${privacyMode === 'schema_only' ? 'SCHEMA-ONLY — raw rows stay local and are never sent to you. Never invent row numbers not in the summary stats.' : 'SAMPLE-ROWS — up to 5 sample rows are returned to enrich your takeaway.'}
+PRIVACY MODE: ${privacyMode === 'schema_only' ? 'SCHEMA-ONLY — raw rows stay local and are never sent to you. You receive only result metadata and counts. Describe the analysis briefly and refer to the displayed results. Never infer values from counts.' : 'SAMPLE-ROWS — up to 5 sample rows are returned to enrich your takeaway.'}
 ${metricsText ? `\nVERIFIED METRICS (prefer these exact canonical definitions & filters):\n${metricsText}\n` : ''}
 SCHEMA:
 ${schemaText || '(No tables included yet)'}`;

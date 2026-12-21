@@ -1,5 +1,4 @@
-import { env } from '../../env.js';
-import { DecisionResponseSchema, type DecisionProvider, type DecisionQuestion } from './types.js';
+import type { DecisionProvider, DecisionQuestion } from './types.js';
 
 const OPENROUTER_DECISIONS_URL = 'https://openrouter.ai/api/v1/decisions';
 
@@ -30,30 +29,21 @@ export const jevDecisionProvider: DecisionProvider = {
     return Boolean(keys.openRouterKey);
   },
 
-  async evaluate({ state, questions, keys, model, signal }) {
-    const resolvedModel = model || env.decisionOpenRouterModel;
-    const res = await fetch(OPENROUTER_DECISIONS_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${keys.openRouterKey}`,
-      },
-      body: JSON.stringify({
-        model: resolvedModel,
-        state,
-        questions: toOpenRouterQuestions(questions),
-      }),
-      signal,
-    });
-    if (!res.ok) return null;
-
-    const parsed = DecisionResponseSchema.safeParse(await res.json());
-    if (!parsed.success) return null;
-
+  request({ state, questions, keys, model }) {
     return {
-      provider: 'openrouter',
-      model: resolvedModel,
-      answers: parsed.data.answers,
+      url: OPENROUTER_DECISIONS_URL,
+      init: {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${keys.openRouterKey}`,
+        },
+        body: JSON.stringify({
+          model,
+          state,
+          questions: toOpenRouterQuestions(questions),
+        }),
+      },
     };
   },
 };

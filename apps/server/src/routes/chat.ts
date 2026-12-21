@@ -1,138 +1,159 @@
+import type { ServerResponse } from 'node:http';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { A2uiClientActionSchema } from '@chat-with-db/a2ui-catalog';
-import type { ConnectionPoolManager } from '@chat-with-db/db-core';
-import { runChatTurn } from '../agent/orchestrator.js';
-import { appDb, getConnectionById, type StoredConnectionRow } from '../db.js';
-import { env } from '../env.js';
-import { getDefaultModelForProvider, resolveProviderKeys } from '../llm/providers.js';
-import type { LlmProviderId } from '../llm/types.js';
+import { Effect, Stream, type ManagedRuntime } from 'effect';
+import type { AppRuntime } from '../runtime.js';
 import { ChatStreamSchema, ConversationIdParamSchema } from '../schemas.js';
+import {
+  chatEvents,
+  prepareActionTurn,
+  prepareStreamTurn,
+  type TurnInput,
+} from '../workflows/chat.js';
+import { errorResponse, runRequest, type RequestError } from './run-request.js';
 
-interface ConversationRow {
-  id: string;
-  connection_id: string;
-  model_provider: LlmProviderId;
-  model_name: string;
+export type SseWritable = Pick<
+  ServerResponse,
+  'write' | 'once' | 'off' | 'writableEnded' | 'destroyed'
+>;
+
+export function writeSseEvent(raw: SseWritable, event: string, data: unknown) {
+  return Effect.callback<void>((resume) => {
+    if (raw.writableEnded || raw.destroyed) {
+      resume(Effect.void);
+      return;
+    }
+    const payload = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+    if (raw.write(payload)) {
+      resume(Effect.void);
+      return;
+    }
+    let settled = false;
+    const cleanup = () => {
+      raw.off('drain', finish);
+      raw.off('close', finish);
+      raw.off('error', finish);
+    };
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resume(Effect.void);
+    };
+    raw.once('drain', finish);
+    raw.once('close', finish);
+    raw.once('error', finish);
+    return Effect.sync(cleanup);
+  });
 }
 
-type ConversationContext =
-  | { ok: false; error: string; status: 404 }
-  | { ok: true; conv: ConversationRow; conn: StoredConnectionRow };
-
-async function loadConversationContext(conversationId: string): Promise<ConversationContext> {
-  const convRes = await appDb.query<ConversationRow>(
-    `SELECT id, connection_id, model_provider, model_name FROM conversations WHERE id = $1`,
-    [conversationId],
+async function prepareAndStream<R>(
+  req: FastifyRequest,
+  reply: FastifyReply,
+  runtime: ManagedRuntime.ManagedRuntime<R, never>,
+  prepare: Effect.Effect<{ turn: TurnInput; corsOrigin: string }, RequestError, R>,
+) {
+  const prepared = await runRequest(
+    reply,
+    runtime,
+    prepare.pipe(
+      Effect.match({
+        onSuccess: (value) => ({ ok: true as const, value }),
+        onFailure: (error) => {
+          const { _tag: tag } = error;
+          if (tag === 'StorageFailure') {
+            reply.log.error(
+              { failure: tag, code: (error.cause as { code?: string })?.code },
+              'Failed to load chat context',
+            );
+          }
+          return { ok: false as const, response: errorResponse(error) };
+        },
+      }),
+    ),
   );
-  const conv = convRes.rows[0];
-  if (!conv) return { ok: false, error: 'Conversation not found', status: 404 };
 
-  const conn = await getConnectionById(conv.connection_id);
-  if (!conn) return { ok: false, error: 'Connected database no longer exists', status: 404 };
+  if (!prepared) return;
+  if (!prepared.ok) {
+    return reply.code(prepared.response.status).send(prepared.response.body);
+  }
 
-  return { ok: true, conv, conn };
+  return streamChatTurn({
+    req,
+    reply,
+    runtime: runtime as AppRuntime,
+    turn: prepared.value.turn,
+    corsOrigin: prepared.value.corsOrigin,
+  });
 }
 
 async function streamChatTurn(params: {
   req: FastifyRequest;
   reply: FastifyReply;
-  conversationId: string;
-  connection: StoredConnectionRow;
-  userPrompt: string;
-  provider: LlmProviderId;
-  model: string;
-  poolManager: ConnectionPoolManager;
-  targetSurfaceId?: string;
+  runtime: AppRuntime;
+  turn: TurnInput;
+  corsOrigin: string;
 }) {
-  const { req, reply, ...turnParams } = params;
+  const { req, reply, runtime, turn, corsOrigin } = params;
 
   reply.hijack();
   reply.raw.writeHead(200, {
     'Content-Type': 'text/event-stream; charset=utf-8',
     'Cache-Control': 'no-cache, no-transform',
     Connection: 'keep-alive',
-    'Access-Control-Allow-Origin': req.headers.origin || env.corsOrigin,
+    'Access-Control-Allow-Origin': req.headers.origin || corsOrigin,
   });
 
-  const controller = new AbortController();
-  req.raw.on('close', () => controller.abort());
-
+  let terminalSent = false;
   const send = (event: string, data: unknown) => {
-    if (reply.raw.writableEnded) return;
-    reply.raw.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+    if (event === 'done' || event === 'error') {
+      if (terminalSent) return Effect.void;
+      terminalSent = true;
+    }
+    return writeSseEvent(reply.raw, event, data);
   };
 
   try {
-    await runChatTurn({
-      ...turnParams,
-      emitter: { send },
-      signal: controller.signal,
-    });
+    await runRequest(
+      reply,
+      runtime,
+      chatEvents(turn).pipe(
+        Stream.runForEach(({ event, data }) => send(event, data)),
+        Effect.catchTags({
+          StorageFailure: (error) => {
+            req.log.error(
+              { failure: 'StorageFailure', code: (error.cause as { code?: string })?.code },
+              'Failed to persist chat turn',
+            );
+            return send('error', { message: 'Could not load or save chat context.' });
+          },
+          AgentFailure: (error) => send('error', { message: error.message }),
+          ProviderFailure: (error) => send('error', { message: error.message }),
+        }),
+      ),
+    );
   } catch (err) {
-    if (!controller.signal.aborted) {
-      send('error', { message: err instanceof Error ? err.message : String(err) });
+    if (!reply.raw.destroyed && !reply.raw.writableEnded && !terminalSent) {
+      terminalSent = true;
+      const message = err instanceof Error ? err.message : String(err);
+      reply.raw.write(`event: error\ndata: ${JSON.stringify({ message })}\n\n`);
     }
   } finally {
-    if (!reply.raw.writableEnded) reply.raw.end();
+    if (!reply.raw.writableEnded && !reply.raw.destroyed) reply.raw.end();
   }
 }
 
-export async function registerChatRoutes(app: FastifyInstance, poolManager: ConnectionPoolManager) {
+export async function registerChatRoutes(app: FastifyInstance, runtime: AppRuntime) {
   app.post('/api/chat/:conversationId/stream', async (req, reply) => {
     const { conversationId } = ConversationIdParamSchema.parse(req.params);
     const body = ChatStreamSchema.parse(req.body);
-
-    const ctx = await loadConversationContext(conversationId);
-    if (!ctx.ok) return reply.code(ctx.status).send({ error: ctx.error });
-
-    const keys = await resolveProviderKeys();
-    const provider = body.provider ?? ctx.conv.model_provider ?? keys.defaultProvider;
-    const model = body.model ?? ctx.conv.model_name ?? getDefaultModelForProvider(provider, keys);
-
-    await streamChatTurn({
-      req,
-      reply,
-      conversationId,
-      connection: ctx.conn,
-      userPrompt: body.prompt,
-      provider,
-      model,
-      poolManager,
-      targetSurfaceId: body.targetSurfaceId,
-    });
+    return prepareAndStream(req, reply, runtime, prepareStreamTurn(conversationId, body));
   });
 
   // Upward A2UI Action roundtrip (drill-down, follow-up, interactive filter)
   app.post('/api/chat/:conversationId/action', async (req, reply) => {
     const { conversationId } = ConversationIdParamSchema.parse(req.params);
     const parsed = A2uiClientActionSchema.parse(req.body);
-    const { surfaceId, name, context } = parsed.action;
-
-    const ctx = await loadConversationContext(conversationId);
-    if (!ctx.ok) return reply.code(ctx.status).send({ error: ctx.error });
-
-    let derivedPrompt = '';
-    if (name === 'follow_up' && typeof context.prompt === 'string') {
-      derivedPrompt = context.prompt;
-    } else if (name === 'drill_down') {
-      const dim = typeof context.dimension === 'string' ? context.dimension : 'category';
-      const val = context.value !== undefined ? String(context.value) : '';
-      derivedPrompt = val
-        ? `Drill down into records where ${dim} = "${val}". Show key KPIs, trend or breakdown, and top rows.`
-        : `Break down the previous result further by ${dim}.`;
-    } else {
-      derivedPrompt = `User triggered UI action "${name}" on surface ${surfaceId} with context ${JSON.stringify(context)}. Update the view accordingly.`;
-    }
-
-    await streamChatTurn({
-      req,
-      reply,
-      conversationId,
-      connection: ctx.conn,
-      userPrompt: derivedPrompt,
-      provider: ctx.conv.model_provider,
-      model: ctx.conv.model_name,
-      poolManager,
-    });
+    return prepareAndStream(req, reply, runtime, prepareActionTurn(conversationId, parsed.action));
   });
 }

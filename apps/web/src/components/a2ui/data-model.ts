@@ -1,5 +1,8 @@
 import {
   mergeComponents,
+  recomputeChartRows,
+  setPointer,
+  type A2uiComponent,
   resolvePointer,
   type A2uiServerMessage,
 } from '@chat-with-db/a2ui-catalog';
@@ -115,9 +118,13 @@ export function deriveEffectiveDataModel(
   baseDataModel: Record<string, unknown>,
   localPatch: Record<string, unknown>,
   globalDateRange: GalleryDateRange = 'all',
+  components: A2uiComponent[] = [],
 ): Record<string, unknown> {
-  const merged =
-    Object.keys(localPatch).length === 0 ? baseDataModel : { ...baseDataModel, ...localPatch };
+  // Local edits only shadow their own paths, so refreshed rows never get replaced by old data.
+  const merged = Object.entries(localPatch).reduce(
+    (model, [path, value]) => setPointer(model, path, value),
+    baseDataModel,
+  );
 
   const queryObj = (merged.query as Record<string, unknown> | undefined) ?? {};
   const rawRows = queryObj.rows as Record<string, unknown>[] | undefined;
@@ -139,22 +146,8 @@ export function deriveEffectiveDataModel(
   if (!hasThreshold && !hasSelection && !hasDateRange && !hasSearch) return merged;
 
   let filteredRows = rawRows;
-  const rawChartRows = queryObj.chartRows as Record<string, unknown>[] | undefined;
-  let filteredChartRows = Array.isArray(rawChartRows) ? rawChartRows : undefined;
-
-  if (hasDateRange) {
-    filteredRows = filterRowsByDateRange(filteredRows, globalDateRange);
-    if (filteredChartRows) {
-      filteredChartRows = filterRowsByDateRange(filteredChartRows, globalDateRange);
-    }
-  }
-
-  if (hasSelection && selection) {
-    filteredRows = filterRowsBySelection(filteredRows, selection);
-    if (filteredChartRows) {
-      filteredChartRows = filterRowsBySelection(filteredChartRows, selection);
-    }
-  }
+  if (hasDateRange) filteredRows = filterRowsByDateRange(filteredRows, globalDateRange);
+  if (hasSelection && selection) filteredRows = filterRowsBySelection(filteredRows, selection);
 
   if (hasSearch) {
     filteredRows = filteredRows.filter((r) =>
@@ -173,12 +166,10 @@ export function deriveEffectiveDataModel(
     );
     if (metricKey) {
       filteredRows = filteredRows.filter((r) => Number(r[metricKey]) >= threshold);
-      if (filteredChartRows && filteredChartRows[0] && metricKey in filteredChartRows[0]) {
-        filteredChartRows = filteredChartRows.filter((r) => Number(r[metricKey]) >= threshold);
-      }
     }
   }
 
+  const filteredChartRows = recomputeChartRows(components, merged, filteredRows)?.chartRows;
   return {
     ...merged,
     query: {

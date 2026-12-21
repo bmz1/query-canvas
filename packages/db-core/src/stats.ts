@@ -125,6 +125,24 @@ function buildColumnsAndNormalizeRows(
   semanticByCol: Map<string, QueryColumnMeta['semanticType']>,
   rawRows: Record<string, unknown>[],
 ): { columns: QueryColumnMeta[]; rows: Record<string, unknown>[] } {
+  // Keep the entire column textual when any value cannot round-trip. Mixing
+  // numbers and strings would silently omit the exact values from summary stats.
+  for (const key of colNames) {
+    if (semanticByCol.get(key) !== 'number') continue;
+    if (
+      rawRows.some((row) => {
+        const value = row[key];
+        if (typeof value !== 'string' && typeof value !== 'bigint') return false;
+        const text = String(value).trim();
+        const parsed = Number(text);
+        if (!Number.isFinite(parsed) || Math.abs(parsed) > Number.MAX_SAFE_INTEGER) return true;
+        const canonical = text.includes('.') ? text.replace(/0+$/, '').replace(/\.$/, '') : text;
+        return parsed.toString() !== canonical;
+      })
+    )
+      semanticByCol.set(key, 'string');
+  }
+
   const normalizedRows = rawRows.map((row) => {
     const out: Record<string, unknown> = {};
     for (const col of colNames) {
@@ -138,7 +156,7 @@ function buildColumnsAndNormalizeRows(
         const parsed = Number(val);
         out[col] = Number.isNaN(parsed) ? val : parsed;
       } else if (typeof val === 'bigint') {
-        out[col] = Number(val);
+        out[col] = sem === 'number' ? Number(val) : val.toString();
       } else {
         out[col] = val;
       }
@@ -181,8 +199,10 @@ function buildColumnsAndNormalizeRows(
       const sum = nums.reduce((acc, n) => acc + n, 0);
       meta.min = Math.min(...nums);
       meta.max = Math.max(...nums);
-      meta.sum = Number(sum.toFixed(2));
-      meta.avg = Number((sum / nums.length).toFixed(2));
+      if (Number.isFinite(sum) && Math.abs(sum) <= Number.MAX_SAFE_INTEGER) {
+        meta.sum = Number(sum.toFixed(2));
+        meta.avg = Number((sum / nums.length).toFixed(2));
+      }
     } else if (dates.length > 0) {
       dates.sort();
       meta.min = dates[0];

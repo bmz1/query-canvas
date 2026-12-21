@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 export const A2UI_PROTOCOL_VERSION = '1.0' as const;
-export const ANALYTICS_CATALOG_ID = 'https://local.chat-with-db/catalogs/analytics/v1/catalog.json' as const;
+export const ANALYTICS_CATALOG_ID =
+  'https://local.chat-with-db/catalogs/analytics/v1/catalog.json' as const;
 
 // RFC 6901 JSON Pointer binding used in A2UI v1.0 ("@path")
 export const PathRefSchema = z.object({
@@ -106,7 +107,7 @@ export const TabsComponentSchema = BaseComponentSchema.extend({
         id: z.string().min(1),
         label: z.string().min(1),
         childId: z.string().min(1),
-      })
+      }),
     )
     .min(1),
 });
@@ -125,7 +126,9 @@ export const MarkdownTextComponentSchema = BaseComponentSchema.extend({
 export const BadgeComponentSchema = BaseComponentSchema.extend({
   component: z.literal('Badge'),
   text: DynamicStringSchema,
-  variant: z.enum(['default', 'secondary', 'outline', 'destructive', 'success', 'warning']).optional(),
+  variant: z
+    .enum(['default', 'secondary', 'outline', 'destructive', 'success', 'warning'])
+    .optional(),
 });
 
 export const AlertComponentSchema = BaseComponentSchema.extend({
@@ -257,7 +260,7 @@ export const FollowUpChipsComponentSchema = BaseComponentSchema.extend({
       z.object({
         label: z.string().min(1),
         prompt: z.string().min(1),
-      })
+      }),
     )
     .min(1)
     .max(6),
@@ -282,7 +285,7 @@ export const AccordionComponentSchema = BaseComponentSchema.extend({
         subtitle: DynamicStringSchema.optional(),
         content: DynamicStringSchema.optional(),
         childId: z.string().optional(),
-      })
+      }),
     )
     .min(1),
 });
@@ -328,7 +331,7 @@ export const RadioGroupComponentSchema = BaseComponentSchema.extend({
         value: z.string(),
         label: z.string().min(1),
         description: z.string().optional(),
-      })
+      }),
     )
     .min(2),
   action: ActionSchema.optional(),
@@ -357,7 +360,7 @@ export const CardGridComponentSchema = BaseComponentSchema.extend({
         progress: z.number().min(0).max(100).optional(),
         description: DynamicStringSchema.optional(),
         action: ActionSchema.optional(),
-      })
+      }),
     )
     .optional(),
 });
@@ -373,7 +376,7 @@ export const TimelineComponentSchema = BaseComponentSchema.extend({
         detail: DynamicStringSchema.optional(),
         meta: DynamicStringSchema.optional(),
         status: z.enum(['done', 'active', 'pending', 'warning']).optional(),
-      })
+      }),
     )
     .min(1),
 });

@@ -146,7 +146,9 @@ export interface StoredConnectionRow {
 }
 
 export async function getConnectionById(id: string): Promise<StoredConnectionRow | null> {
-  const res = await appDb.query<StoredConnectionRow>(`SELECT * FROM connections WHERE id = $1`, [id]);
+  const res = await appDb.query<StoredConnectionRow>(`SELECT * FROM connections WHERE id = $1`, [
+    id,
+  ]);
   return res.rows[0] ?? null;
 }
 
@@ -171,10 +173,9 @@ export async function loadStoredSchema(connectionId: string): Promise<Discovered
     comment: string | null;
     description: string | null;
     is_included: boolean;
-  }>(
-    `SELECT * FROM schema_objects WHERE connection_id = $1 ORDER BY schema_name, table_name`,
-    [connectionId]
-  );
+  }>(`SELECT * FROM schema_objects WHERE connection_id = $1 ORDER BY schema_name, table_name`, [
+    connectionId,
+  ]);
 
   if (objs.rows.length === 0) return [];
 
@@ -198,7 +199,7 @@ export async function loadStoredSchema(connectionId: string): Promise<Discovered
      JOIN schema_objects so ON so.id = sc.object_id
      WHERE so.connection_id = $1
      ORDER BY sc.object_id, sc.ordinal_position`,
-    [connectionId]
+    [connectionId],
   );
 
   const colsByObj = new Map<string, DiscoveredObject['columns']>();
@@ -237,7 +238,7 @@ export async function loadStoredSchema(connectionId: string): Promise<Discovered
 /** Persist discovered schema while preserving user curation flags & custom descriptions. */
 export async function saveDiscoveredSchema(
   connectionId: string,
-  schema: DiscoveredSchema
+  schema: DiscoveredSchema,
 ): Promise<void> {
   const existing = await loadStoredSchema(connectionId);
   const existingObjMap = new Map(existing.map((o) => [`${o.schemaName}.${o.tableName}`, o]));
@@ -271,7 +272,7 @@ export async function saveDiscoveredSchema(
           obj.comment,
           prev?.description ?? obj.description,
           prev?.isIncluded ?? obj.isIncluded,
-        ]
+        ],
       );
 
       const prevCols = new Map((prev?.columns ?? []).map((c) => [c.columnName, c]));
@@ -315,14 +316,14 @@ export async function saveDiscoveredSchema(
             col.comment,
             prevCol?.description ?? col.description,
             prevCol?.isIncluded ?? col.isIncluded,
-          ]
+          ],
         );
       }
 
       if (keepColNames.length > 0) {
         await client.query(
           `DELETE FROM schema_columns WHERE object_id = $1 AND NOT (column_name = ANY($2::text[]))`,
-          [objId, keepColNames]
+          [objId, keepColNames],
         );
       }
     }
@@ -335,9 +336,10 @@ export async function saveDiscoveredSchema(
       await client.query(`DELETE FROM schema_objects WHERE id = ANY($1::text[])`, [existingIds]);
     }
 
-    await client.query(`UPDATE connections SET last_synced_at = NOW(), updated_at = NOW(), status = 'connected' WHERE id = $1`, [
-      connectionId,
-    ]);
+    await client.query(
+      `UPDATE connections SET last_synced_at = NOW(), updated_at = NOW(), status = 'connected' WHERE id = $1`,
+      [connectionId],
+    );
     await client.query('COMMIT');
   } catch (err) {
     await client.query('ROLLBACK');
@@ -348,7 +350,10 @@ export async function saveDiscoveredSchema(
 }
 
 export async function getSetting<T>(key: string): Promise<T | null> {
-  const res = await appDb.query<{ value_json: T }>(`SELECT value_json FROM app_settings WHERE key = $1`, [key]);
+  const res = await appDb.query<{ value_json: T }>(
+    `SELECT value_json FROM app_settings WHERE key = $1`,
+    [key],
+  );
   return res.rows[0]?.value_json ?? null;
 }
 
@@ -357,6 +362,6 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
     `INSERT INTO app_settings (key, value_json, updated_at)
      VALUES ($1, $2::jsonb, NOW())
      ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
-    [key, JSON.stringify(value)]
+    [key, JSON.stringify(value)],
   );
 }

@@ -1,34 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useMatch, useNavigate } from '@tanstack/react-router';
-import {
-  Braces,
-  Check,
-  ChevronDown,
-  Code2,
-  Copy,
-  Database,
-  Eye,
-  KeyRound,
-  Loader2,
-  Lock,
-  Maximize2,
-  Moon,
-  PanelLeft,
-  Pin,
-  Plus,
-  Search,
-  Settings,
-  Sparkles,
-  SquarePen,
-  Sun,
-  Table2,
-  Trash2,
-} from 'lucide-react';
-import {
-  mergeComponents,
-  type A2uiClientAction,
-  type A2uiServerMessage,
-} from '@chat-with-db/a2ui-catalog';
+import { Code2, Maximize2, PanelLeft, Table2 } from 'lucide-react';
+import type { A2uiClientAction, A2uiServerMessage } from '@chat-with-db/a2ui-catalog';
 import { Button } from '@/components/ui/button';
 import { api, consumeSsePost, sendA2uiActionStream } from '@/lib/api';
 import type {
@@ -42,35 +15,28 @@ import type {
   SettingsResponse,
   SurfaceRecord,
 } from '@/lib/types';
-import { cn, groupConversationsByDate } from '@/lib/utils';
+import { groupConversationsByDate } from '@/lib/utils';
 import { toast } from 'sonner';
-import { ChainOfThought } from './components/ai-elements/chain-of-thought';
-import {
-  Conversation,
-  ConversationContent,
-  ConversationScrollButton,
-} from './components/ai-elements/conversation';
-import {
-  Message,
-  MessageAction,
-  MessageActions,
-  MessageContent,
-  MessageResponse,
-} from './components/ai-elements/message';
-import {
-  PromptInput,
-  PromptInputFooter,
-  PromptInputSubmit,
-  PromptInputTextarea,
-  PromptInputTools,
-} from './components/ai-elements/prompt-input';
-import { Suggestion, Suggestions } from './components/ai-elements/suggestion';
-import { A2uiSurfaceSkeleton, A2uiSurfaceView } from './components/a2ui/A2uiSurfaceRenderer';
+import { applyA2uiMessage } from './components/a2ui/data-model';
 import { AddDatabaseWizard } from './components/AddDatabaseWizard';
+import { Composer } from './components/app/Composer';
+import { Sidebar } from './components/app/Sidebar';
+import { ThreadMessageList } from './components/app/ThreadMessageList';
+import { WelcomeView } from './components/app/WelcomeView';
 import { CommandPalette } from './components/CommandPalette';
-import { ModelSelectorPopover } from './components/ModelSelectorPopover';
 import { RightDrawer, type DrawerTab } from './components/RightDrawer';
 import { SettingsModal } from './components/SettingsModal';
+
+const SELECTED_MODEL_KEY = 'qc_selected_model';
+const DEFAULT_OPENROUTER_MODEL = 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
+
+function readStoredModel(): { provider?: LlmProviderId; model?: string } | null {
+  try {
+    return JSON.parse(localStorage.getItem(SELECTED_MODEL_KEY) || 'null');
+  } catch {
+    return null;
+  }
+}
 
 export function App() {
   const navigate = useNavigate();
@@ -78,6 +44,7 @@ export function App() {
   const routeThreadId = threadMatch?.params.threadId ?? null;
   const justCreatedConvIdRef = useRef<string | null>(null);
   const initialRouteHasThreadRef = useRef<boolean>(Boolean(routeThreadId));
+
   const [isDark, setIsDark] = useState<boolean>(() => {
     const saved = localStorage.getItem('qc_theme');
     if (saved) return saved === 'dark';
@@ -95,7 +62,6 @@ export function App() {
   const [activeConnectionId, setActiveConnectionId] = useState<string | null>(null);
   const [schema, setSchema] = useState<DiscoveredSchema | null>(null);
   const [starters, setStarters] = useState<Array<{ label: string; prompt: string }>>([]);
-
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
@@ -107,35 +73,24 @@ export function App() {
   const [streamingMsgKey, setStreamingMsgKey] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
-  // Composer state (selected model persisted in localStorage)
+  // Composer state
   const [prompt, setPrompt] = useState('');
   const [provider, setProvider] = useState<LlmProviderId>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('qc_selected_model') || 'null') as {
-        provider?: LlmProviderId;
-      } | null;
-      if (saved?.provider === 'gemini' || saved?.provider === 'openrouter') return saved.provider;
-    } catch {
-      // Ignore malformed storage
-    }
-    return 'openrouter';
+    const saved = readStoredModel();
+    return saved?.provider === 'gemini' || saved?.provider === 'openrouter'
+      ? saved.provider
+      : 'openrouter';
   });
   const [model, setModel] = useState<string>(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('qc_selected_model') || 'null') as {
-        model?: string;
-      } | null;
-      if (typeof saved?.model === 'string' && saved.model.trim()) return saved.model;
-    } catch {
-      // Ignore malformed storage
-    }
-    return 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free';
+    const saved = readStoredModel();
+    return typeof saved?.model === 'string' && saved.model.trim()
+      ? saved.model
+      : DEFAULT_OPENROUTER_MODEL;
   });
   const [openRouterModels, setOpenRouterModels] = useState<LlmModelOption[]>([]);
   const [geminiApiModels, setGeminiApiModels] = useState<LlmModelOption[]>([]);
   const [loadingOpenRouter, setLoadingOpenRouter] = useState(false);
   const [loadingGemini, setLoadingGemini] = useState(false);
-  const [dbMenuOpen, setDbMenuOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -155,14 +110,12 @@ export function App() {
 
   const activeConnection = useMemo(
     () => connections.find((c) => c.id === activeConnectionId) ?? null,
-    [connections, activeConnectionId]
+    [connections, activeConnectionId],
   );
-
   const activeConversation = useMemo(
     () => conversations.find((c) => c.id === activeConversationId) ?? null,
-    [conversations, activeConversationId]
+    [conversations, activeConversationId],
   );
-
   const activeDrawerSurface = useMemo(() => {
     if (!activeDrawerSurfaceId) return surfaces[surfaces.length - 1] ?? null;
     return (
@@ -176,24 +129,18 @@ export function App() {
   const loadSettings = useCallback(async () => {
     const s = await api.getSettings();
     setSettings(s);
-    // Automatically pick a provider that actually has an API key configured
-    const chosenProvider: LlmProviderId =
-      s.defaultProvider === 'openrouter' && s.hasOpenRouterKey
-        ? 'openrouter'
-        : s.defaultProvider === 'gemini' && s.hasGeminiKey
-          ? 'gemini'
-          : s.hasOpenRouterKey
-            ? 'openrouter'
-            : s.hasGeminiKey
-              ? 'gemini'
-              : s.defaultProvider;
+    let chosenProvider: LlmProviderId = s.defaultProvider;
+    if (s.defaultProvider === 'openrouter' && s.hasOpenRouterKey) {
+      chosenProvider = 'openrouter';
+    } else if (s.defaultProvider === 'gemini' && s.hasGeminiKey) {
+      chosenProvider = 'gemini';
+    } else if (s.hasOpenRouterKey) {
+      chosenProvider = 'openrouter';
+    } else if (s.hasGeminiKey) {
+      chosenProvider = 'gemini';
+    }
     if (!initialRouteHasThreadRef.current) {
-      let savedChoice: { provider?: LlmProviderId; model?: string } | null = null;
-      try {
-        savedChoice = JSON.parse(localStorage.getItem('qc_selected_model') || 'null');
-      } catch {
-        savedChoice = null;
-      }
+      const savedChoice = readStoredModel();
       const savedUsable =
         savedChoice?.provider &&
         savedChoice?.model &&
@@ -235,7 +182,8 @@ export function App() {
       const res = await api.listOpenRouterModels(refresh);
       setOpenRouterModels(res.models);
     } catch (err) {
-      if (refresh) toast.error(err instanceof Error ? err.message : 'Failed to load OpenRouter models');
+      if (refresh)
+        toast.error(err instanceof Error ? err.message : 'Failed to load OpenRouter models');
     } finally {
       setLoadingOpenRouter(false);
     }
@@ -264,7 +212,14 @@ export function App() {
     ]).catch((err) => {
       setBootError(err instanceof Error ? err.message : 'Unable to reach backend server on :4100');
     });
-  }, [loadSettings, loadConnections, loadConversations, loadArtifacts, loadOpenRouterModels, loadGeminiModels]);
+  }, [
+    loadSettings,
+    loadConnections,
+    loadConversations,
+    loadArtifacts,
+    loadOpenRouterModels,
+    loadGeminiModels,
+  ]);
 
   useEffect(() => {
     if (!activeConnectionId) {
@@ -272,67 +227,69 @@ export function App() {
       setStarters([]);
       return;
     }
-    api.getSchema(activeConnectionId).then(setSchema).catch(() => setSchema(null));
+    api
+      .getSchema(activeConnectionId)
+      .then(setSchema)
+      .catch(() => setSchema(null));
     api
       .getStarters(activeConnectionId)
       .then((r) => setStarters(r.starters))
       .catch(() => setStarters([]));
   }, [activeConnectionId]);
 
-  const openConversation = useCallback(async (id: string) => {
-    try {
-      const res = await api.getConversation(id);
-      setActiveConversationId(res.conversation.id);
-      setActiveConnectionId(res.conversation.connectionId);
-      setProvider(res.conversation.modelProvider);
-      setModel(res.conversation.modelName);
-      setMessages(res.messages);
-      setSurfaces(res.surfaces);
-      setActiveDrawerSurfaceId(res.surfaces[res.surfaces.length - 1]?.surfaceId ?? null);
-      return true;
-    } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Conversation not found');
+  const openConversation = useCallback(
+    async (id: string) => {
+      try {
+        const res = await api.getConversation(id);
+        setActiveConversationId(res.conversation.id);
+        setActiveConnectionId(res.conversation.connectionId);
+        setProvider(res.conversation.modelProvider);
+        setModel(res.conversation.modelName);
+        setMessages(res.messages);
+        setSurfaces(res.surfaces);
+        setActiveDrawerSurfaceId(res.surfaces[res.surfaces.length - 1]?.surfaceId ?? null);
+        return true;
+      } catch (err) {
+        toast.error(err instanceof Error ? err.message : 'Conversation not found');
+        setActiveConversationId(null);
+        setMessages([]);
+        setSurfaces([]);
+        navigate({ to: '/', replace: true });
+        return false;
+      }
+    },
+    [navigate],
+  );
+
+  const handleNewChat = useCallback(
+    (opts?: { skipNavigate?: boolean }) => {
+      abortRef.current?.abort();
+      setIsStreaming(false);
+      setStreamingMsgKey(null);
       setActiveConversationId(null);
       setMessages([]);
       setSurfaces([]);
-      navigate({ to: '/', replace: true });
-      return false;
-    }
-  }, [navigate]);
+      setPrompt('');
+      if (!opts?.skipNavigate && routeThreadId) navigate({ to: '/' });
+      setTimeout(() => textareaRef.current?.focus(), 40);
+    },
+    [navigate, routeThreadId],
+  );
 
-  const handleNewChat = useCallback((opts?: { skipNavigate?: boolean }) => {
-    abortRef.current?.abort();
-    setIsStreaming(false);
-    setStreamingMsgKey(null);
-    setActiveConversationId(null);
-    setMessages([]);
-    setSurfaces([]);
-    setPrompt('');
-    if (!opts?.skipNavigate && routeThreadId) {
-      navigate({ to: '/' });
-    }
-    setTimeout(() => textareaRef.current?.focus(), 40);
-  }, [navigate, routeThreadId]);
-
-  // Keep local thread view synced with TanStack Router (/ vs /t/$threadId)
   useEffect(() => {
     if (!routeThreadId) {
-      if (activeConversationId !== null && !isStreaming) {
-        handleNewChat({ skipNavigate: true });
-      }
+      if (activeConversationId !== null && !isStreaming) handleNewChat({ skipNavigate: true });
       return;
     }
-    // Skip re-fetching if we just created this thread and are actively streaming its first turn
     if (justCreatedConvIdRef.current === routeThreadId) {
       justCreatedConvIdRef.current = null;
       return;
     }
     if (routeThreadId !== activeConversationId && !isStreaming) {
-      openConversation(routeThreadId);
+      void openConversation(routeThreadId);
     }
   }, [routeThreadId, activeConversationId, isStreaming, openConversation, handleNewChat]);
 
-  // Keep document title synced with active thread
   useEffect(() => {
     const title = activeConversation?.title;
     document.title =
@@ -371,46 +328,9 @@ export function App() {
     }
   };
 
-  const applyA2uiMessage = (current: SurfaceRecord | null, msg: A2uiServerMessage): SurfaceRecord | null => {
-    if ('createSurface' in msg) {
-      return {
-        surfaceId: msg.createSurface.surfaceId,
-        messageId: null,
-        catalogId: msg.createSurface.catalogId,
-        rootId: 'root',
-        title: msg.createSurface.title,
-        components: [],
-        dataModel: {},
-        messages: [msg],
-        isPinned: false,
-      };
-    }
-    if (!current) return null;
-    if ('updateComponents' in msg) {
-      return {
-        ...current,
-        rootId: msg.updateComponents.rootId || current.rootId,
-        components: mergeComponents(current.components, msg.updateComponents.components),
-        messages: [...current.messages, msg],
-      };
-    }
-    if ('updateDataModel' in msg) {
-      return {
-        ...current,
-        dataModel: { ...current.dataModel, ...msg.updateDataModel.dataModel },
-        sqlText:
-          typeof (msg.updateDataModel.dataModel.meta as Record<string, unknown> | undefined)?.sql === 'string'
-            ? ((msg.updateDataModel.dataModel.meta as Record<string, unknown>).sql as string)
-            : current.sqlText,
-        messages: [...current.messages, msg],
-      };
-    }
-    return current;
-  };
-
   const runStreamTurn = async (
     convId: string,
-    mode: { kind: 'prompt'; text: string } | { kind: 'action'; action: A2uiClientAction }
+    mode: { kind: 'prompt'; text: string } | { kind: 'action'; action: A2uiClientAction },
   ) => {
     const nonce = `${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
     const tempUserKey = mode.kind === 'prompt' ? `temp_user_${nonce}` : null;
@@ -489,17 +409,13 @@ export function App() {
                 ? m.agentSteps.map((s, i) => (i === idx ? step : s))
                 : [...m.agentSteps, step];
             return { ...m, agentSteps: nextSteps };
-          })
+          }),
         );
       } else if (event === 'a2ui') {
         const a2uiMsg = data as A2uiServerMessage;
         draftSurface = applyA2uiMessage(draftSurface, a2uiMsg);
         if (draftSurface) {
-          draftSurface = {
-            ...draftSurface,
-            messageId: reconciledAssistantId ?? tempAssistantKey,
-          };
-          // Batch createSurface + updateComponents + updateDataModel so the surface mounts once with real rows
+          draftSurface = { ...draftSurface, messageId: reconciledAssistantId ?? tempAssistantKey };
           const hasData = Object.keys(draftSurface.dataModel).length > 0;
           if (draftSurface.components.length > 0 && ('updateDataModel' in a2uiMsg || hasData)) {
             upsertSurface(draftSurface);
@@ -514,8 +430,8 @@ export function App() {
             prev.map((m) =>
               m.clientKey === tempAssistantKey
                 ? { ...m, contentMarkdown: m.contentMarkdown + d }
-                : m
-            )
+                : m,
+            ),
           );
         }
       } else if (event === 'done') {
@@ -530,9 +446,8 @@ export function App() {
         flushPendingSurface(done.messageId ?? tempAssistantKey);
         setMessages((prev) =>
           prev.map((m) => {
-            if (tempUserKey && done.userMessageId && m.clientKey === tempUserKey) {
+            if (tempUserKey && done.userMessageId && m.clientKey === tempUserKey)
               return { ...m, id: done.userMessageId };
-            }
             if (m.clientKey === tempAssistantKey) {
               const nextContent =
                 typeof done.contentMarkdown === 'string' && done.contentMarkdown.length > 0
@@ -543,14 +458,14 @@ export function App() {
               return { ...m, id: nextId, contentMarkdown: nextContent };
             }
             return m;
-          })
+          }),
         );
         const targetSurfId = done.surfaceId ?? flushedSurfaceId;
         if (targetSurfId && done.messageId) {
           setSurfaces((prev) =>
             prev.map((s) =>
-              s.surfaceId === targetSurfId ? { ...s, messageId: done.messageId! } : s
-            )
+              s.surfaceId === targetSurfId ? { ...s, messageId: done.messageId! } : s,
+            ),
           );
         }
       } else if (event === 'error') {
@@ -563,7 +478,7 @@ export function App() {
         await consumeSsePost(
           `/api/chat/${convId}/stream`,
           { prompt: mode.text, provider, model },
-          { onEvent, signal: controller.signal }
+          { onEvent, signal: controller.signal },
         );
       } else {
         await sendA2uiActionStream(convId, mode.action, { onEvent, signal: controller.signal });
@@ -576,9 +491,8 @@ export function App() {
       }
       await loadConversations();
     } catch (err) {
-      if (!controller.signal.aborted) {
+      if (!controller.signal.aborted)
         toast.error(err instanceof Error ? err.message : 'Chat stream failed');
-      }
     } finally {
       setMessages((prev) =>
         prev.filter(
@@ -586,8 +500,8 @@ export function App() {
             m.clientKey !== tempAssistantKey ||
             m.contentMarkdown.length > 0 ||
             m.agentSteps.length > 0 ||
-            flushedSurfaceId !== null
-        )
+            flushedSurfaceId !== null,
+        ),
       );
       setIsStreaming(false);
       setStreamingMsgKey(null);
@@ -602,12 +516,13 @@ export function App() {
       setWizardOpen(true);
       return;
     }
-
     const missingKey =
       (provider === 'gemini' && !settings?.hasGeminiKey) ||
       (provider === 'openrouter' && !settings?.hasOpenRouterKey);
     if (missingKey) {
-      toast.error(`Add your ${provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API key to start querying.`);
+      toast.error(
+        `Add your ${provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API key to start querying.`,
+      );
       setSettingsOpen(true);
       return;
     }
@@ -651,7 +566,7 @@ export function App() {
     try {
       await api.pinSurface(surface.surfaceId, nextPinned);
       setSurfaces((prev) =>
-        prev.map((s) => (s.surfaceId === surface.surfaceId ? { ...s, isPinned: nextPinned } : s))
+        prev.map((s) => (s.surfaceId === surface.surfaceId ? { ...s, isPinned: nextPinned } : s)),
       );
       await loadArtifacts();
       toast.success(nextPinned ? 'Pinned to Artifacts' : 'Unpinned');
@@ -669,10 +584,14 @@ export function App() {
     try {
       const res = await api.refreshSurface(surface.surfaceId);
       setSurfaces((prev) =>
-        prev.map((s) => (s.surfaceId === surface.surfaceId ? { ...s, dataModel: res.dataModel } : s))
+        prev.map((s) =>
+          s.surfaceId === surface.surfaceId ? { ...s, dataModel: res.dataModel } : s,
+        ),
       );
       setArtifacts((prev) =>
-        prev.map((a) => (a.surfaceId === surface.surfaceId ? { ...a, dataModel: res.dataModel } : a))
+        prev.map((a) =>
+          a.surfaceId === surface.surfaceId ? { ...a, dataModel: res.dataModel } : a,
+        ),
       );
       toast.success('Refreshed live from Postgres');
     } catch (err) {
@@ -682,7 +601,7 @@ export function App() {
     }
   };
 
-  // Stable callback wrappers so memoized A2uiSurfaceView never re-renders on unrelated stream ticks
+  // Stable callback wrappers so memoized A2uiSurfaceView skips unrelated stream ticks
   const handleSendRef = useRef(handleSend);
   handleSendRef.current = handleSend;
   const handleA2uiActionRef = useRef(handleA2uiAction);
@@ -692,18 +611,19 @@ export function App() {
   const handleRefreshSurfaceRef = useRef(handleRefreshSurface);
   handleRefreshSurfaceRef.current = handleRefreshSurface;
 
-  const stableOnFollowUp = useCallback((p: string) => {
-    void handleSendRef.current(p);
-  }, []);
-  const stableOnAction = useCallback((action: A2uiClientAction) => {
-    void handleA2uiActionRef.current(action);
-  }, []);
-  const stableOnTogglePin = useCallback((surface: SurfaceRecord) => {
-    void handleTogglePinRef.current(surface);
-  }, []);
-  const stableOnRefresh = useCallback((surface: SurfaceRecord) => {
-    void handleRefreshSurfaceRef.current(surface);
-  }, []);
+  const stableOnFollowUp = useCallback((p: string) => void handleSendRef.current(p), []);
+  const stableOnAction = useCallback(
+    (a: A2uiClientAction) => void handleA2uiActionRef.current(a),
+    [],
+  );
+  const stableOnTogglePin = useCallback(
+    (s: SurfaceRecord) => void handleTogglePinRef.current(s),
+    [],
+  );
+  const stableOnRefresh = useCallback(
+    (s: SurfaceRecord) => void handleRefreshSurfaceRef.current(s),
+    [],
+  );
   const stableOnOpenInCanvas = useCallback((s: SurfaceRecord) => {
     setActiveDrawerSurfaceId(s.surfaceId);
     setDrawerTab('canvas');
@@ -738,416 +658,150 @@ export function App() {
       .slice(0, 6);
   }, [mentionQuery, schema]);
 
-  const groupedConversations = useMemo(() => groupConversationsByDate(conversations), [conversations]);
-
+  const groupedConversations = useMemo(
+    () => groupConversationsByDate(conversations),
+    [conversations],
+  );
   const surfaceByMessageId = useMemo(() => {
     const map = new Map<string, SurfaceRecord>();
-    for (const s of surfaces) {
-      if (s.messageId) map.set(s.messageId, s);
-    }
+    for (const s of surfaces) if (s.messageId) map.set(s.messageId, s);
     return map;
   }, [surfaces]);
 
   const geminiModels = useMemo(
-    () => (geminiApiModels.length > 0 ? geminiApiModels : (settings?.models ?? []).filter((m) => m.provider === 'gemini')),
-    [geminiApiModels, settings]
+    () =>
+      geminiApiModels.length > 0
+        ? geminiApiModels
+        : (settings?.models ?? []).filter((m) => m.provider === 'gemini'),
+    [geminiApiModels, settings],
   );
-
   const fallbackOpenRouterModels = useMemo(
     () => (settings?.models ?? []).filter((m) => m.provider === 'openrouter'),
-    [settings]
+    [settings],
   );
-
-  const hasActiveKey =
+  const activeOpenRouterModels =
+    openRouterModels.length > 0 ? openRouterModels : fallbackOpenRouterModels;
+  const hasActiveKey = Boolean(
     (provider === 'gemini' && settings?.hasGeminiKey) ||
-    (provider === 'openrouter' && settings?.hasOpenRouterKey);
-
+    (provider === 'openrouter' && settings?.hasOpenRouterKey),
+  );
   const isCanvasOpen = drawerOpen && drawerTab === 'canvas';
   const isNewChatView = messages.length === 0 && !isStreaming;
-  // Shared composer rendered centered on new chat and docked at bottom during thread
-  const renderComposer = (position: 'center' | 'docked') => (
-    <div className={cn('w-full max-w-[720px] mx-auto relative')}>
-      {mentionSuggestions.length > 0 && (
-        <div
-          className={cn(
-            'absolute left-0 w-64 rounded-xl border border-border bg-popover shadow-xl p-1 z-30',
-            position === 'center' ? 'top-full mt-2' : 'bottom-full mb-2'
-          )}
-        >
-          {mentionSuggestions.map((obj) => (
-            <button
-              key={`${obj.schemaName}.${obj.tableName}`}
-              type="button"
-              onClick={() => {
-                setPrompt((prev) => prev.replace(/@[a-zA-Z0-9_]*$/, `@${obj.tableName} `));
-                setMentionQuery(null);
-                textareaRef.current?.focus();
-              }}
-              className="w-full text-left flex items-center justify-between rounded-lg px-2.5 py-1.5 text-xs hover:bg-accent cursor-pointer"
-            >
-              <span className="font-mono text-foreground">{obj.tableName}</span>
-              <span className="text-[10.5px] text-muted-foreground">{obj.columns.length} cols</span>
-            </button>
-          ))}
-        </div>
-      )}
 
-      <PromptInput>
-        <PromptInputTextarea
-          ref={textareaRef}
-          value={prompt}
-          onChange={(e) => handlePromptChange(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
-              e.preventDefault();
-              handleSend();
-            }
-          }}
-          placeholder={
-            activeConnection
-              ? `Ask ${activeConnection.name} anything…`
-              : 'Connect a PostgreSQL database to begin…'
-          }
-          className={position === 'center' ? 'min-h-[58px]' : undefined}
-        />
-
-        <PromptInputFooter>
-          <PromptInputTools>
-            <ModelSelectorPopover
-              provider={provider}
-              model={model}
-              hasActiveKey={Boolean(hasActiveKey)}
-              position={position}
-              geminiModels={geminiModels}
-              openRouterModels={openRouterModels.length > 0 ? openRouterModels : fallbackOpenRouterModels}
-              loadingOpenRouter={loadingOpenRouter}
-              onRefreshOpenRouter={() => loadOpenRouterModels(true)}
-              onOpen={() => {
-                if (openRouterModels.length === 0 && !loadingOpenRouter) loadOpenRouterModels(false);
-              }}
-              onSelect={(nextProvider, nextModel) => {
-                setProvider(nextProvider);
-                setModel(nextModel);
-                try {
-                  localStorage.setItem(
-                    'qc_selected_model',
-                    JSON.stringify({ provider: nextProvider, model: nextModel })
-                  );
-                } catch {
-                  // Ignore storage quota errors
-                }
-                if (activeConversationId) {
-                  api.updateConversation(activeConversationId, {
-                    modelProvider: nextProvider,
-                    modelName: nextModel,
-                  });
-                }
-              }}
-              onManageKeys={() => setSettingsOpen(true)}
-            />
-
-            {/* Quiet privacy toggle */}
-            {activeConnection && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const next = activeConnection.privacyMode === 'schema_only' ? 'sample_rows' : 'schema_only';
-                  await api.updateConnection(activeConnection.id, { privacyMode: next });
-                  await loadConnections();
-                  toast.success(
-                    next === 'schema_only'
-                      ? 'Schema-only mode — real rows stay local'
-                      : 'Sample rows mode — up to 5 rows shared for context'
-                  );
-                }}
-                title={
-                  activeConnection.privacyMode === 'schema_only'
-                    ? 'Schema-only privacy mode (click to allow sample rows)'
-                    : 'Sample rows allowed (click for schema-only mode)'
-                }
-                className="inline-flex items-center gap-1 rounded-full hover:bg-accent px-2 py-1.5 text-[11.5px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              >
-                {activeConnection.privacyMode === 'schema_only' ? (
-                  <Lock className="h-3.5 w-3.5" />
-                ) : (
-                  <Eye className="h-3.5 w-3.5" />
-                )}
-                <span className="hidden sm:inline">
-                  {activeConnection.privacyMode === 'schema_only' ? 'Schema-only' : 'Sample rows'}
-                </span>
-              </button>
-            )}
-
-            {/* Whisper-quiet key shortcut if unconfigured */}
-            {!hasActiveKey && (
-              <button
-                type="button"
-                onClick={() => setSettingsOpen(true)}
-                className="inline-flex items-center gap-1 rounded-full hover:bg-accent px-2 py-1.5 text-[11.5px] text-amber-600 dark:text-amber-400 transition-colors cursor-pointer whitespace-nowrap shrink-0"
-              >
-                <KeyRound className="h-3 w-3" />
-                <span>Add key</span>
-              </button>
-            )}
-          </PromptInputTools>
-
-          <PromptInputSubmit
-            isStreaming={isStreaming}
-            disabled={!prompt.trim()}
-            onClick={() => (isStreaming ? abortRef.current?.abort() : handleSend())}
-          />
-        </PromptInputFooter>
-      </PromptInput>
-
-      {position === 'docked' && (
-        <div className="text-center text-[11px] text-muted-foreground/65 mt-2">
-          TanStack AI · A2UI v1.0 · Read-only PostgreSQL
-        </div>
-      )}
-    </div>
+  const composerElement = (position: 'center' | 'docked') => (
+    <Composer
+      position={position}
+      textareaRef={textareaRef}
+      prompt={prompt}
+      onPromptChange={handlePromptChange}
+      onSend={() => void handleSend()}
+      onAbort={() => abortRef.current?.abort()}
+      isStreaming={isStreaming}
+      activeConnection={activeConnection}
+      mentionSuggestions={mentionSuggestions}
+      onInsertMention={(tableName) => {
+        setPrompt((prev) => prev.replace(/@[a-zA-Z0-9_]*$/, `@${tableName} `));
+        setMentionQuery(null);
+        textareaRef.current?.focus();
+      }}
+      provider={provider}
+      model={model}
+      hasActiveKey={hasActiveKey}
+      geminiModels={geminiModels}
+      openRouterModels={activeOpenRouterModels}
+      loadingOpenRouter={loadingOpenRouter}
+      onRefreshOpenRouter={() => void loadOpenRouterModels(true)}
+      onOpenModels={() => {
+        if (openRouterModels.length === 0 && !loadingOpenRouter) void loadOpenRouterModels(false);
+      }}
+      onSelectModel={(nextProvider, nextModel) => {
+        setProvider(nextProvider);
+        setModel(nextModel);
+        try {
+          localStorage.setItem(
+            SELECTED_MODEL_KEY,
+            JSON.stringify({ provider: nextProvider, model: nextModel }),
+          );
+        } catch {
+          // Ignore storage quota errors
+        }
+        if (activeConversationId) {
+          void api.updateConversation(activeConversationId, {
+            modelProvider: nextProvider,
+            modelName: nextModel,
+          });
+        }
+      }}
+      onTogglePrivacy={async () => {
+        if (!activeConnection) return;
+        const next = activeConnection.privacyMode === 'schema_only' ? 'sample_rows' : 'schema_only';
+        await api.updateConnection(activeConnection.id, { privacyMode: next });
+        await loadConnections();
+        toast.success(
+          next === 'schema_only'
+            ? 'Schema-only mode — real rows stay local'
+            : 'Sample rows mode — up to 5 rows shared for context',
+        );
+      }}
+      onOpenSettings={() => setSettingsOpen(true)}
+    />
   );
 
   return (
     <div className="h-screen w-screen flex overflow-hidden bg-background text-foreground">
-      {/* ── Calm Left Sidebar (assistant-ui / Claude style) ── */}
-      {sidebarOpen && (
-        <aside className="w-[252px] shrink-0 h-full border-r border-sidebar-border bg-sidebar flex flex-col">
-          {/* Header */}
-          <div className="h-12 px-3 flex items-center justify-between shrink-0">
-            <button
-              type="button"
-              onClick={() => handleNewChat()}
-              className="flex items-center gap-2 text-[13.5px] font-semibold tracking-tight text-foreground cursor-pointer"
-            >
-              <Database className="h-4 w-4 text-foreground/80" />
-              QueryCanvas
-            </button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setSidebarOpen(false)}
-              aria-label="Collapse sidebar"
-            >
-              <PanelLeft className="h-4 w-4 text-muted-foreground" />
-            </Button>
-          </div>
+      <Sidebar
+        open={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+        connections={connections}
+        activeConnection={activeConnection}
+        activeConnectionId={activeConnectionId}
+        onSelectConnection={setActiveConnectionId}
+        onDeleteConnection={async (conn) => {
+          await api.deleteConnection(conn.id);
+          await loadConnections();
+          await loadConversations();
+          toast.success(`Removed ${conn.name}`);
+        }}
+        onOpenWizard={() => setWizardOpen(true)}
+        groupedConversations={groupedConversations}
+        activeConversationId={activeConversationId}
+        onSelectConversation={(id) => navigate({ to: '/t/$threadId', params: { threadId: id } })}
+        onDeleteConversation={async (id) => {
+          await api.deleteConversation(id);
+          if (activeConversationId === id) handleNewChat();
+          await loadConversations();
+        }}
+        artifacts={artifacts}
+        onOpenArtifact={(surfaceId) => {
+          setActiveDrawerSurfaceId(surfaceId);
+          setDrawerTab('canvas');
+          setDrawerOpen(true);
+        }}
+        onNewChat={() => handleNewChat()}
+        onOpenCommand={() => setCommandOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        settings={settings}
+        isDark={isDark}
+        onToggleTheme={() => setIsDark((d) => !d)}
+      />
 
-          {/* Primary Actions */}
-          <div className="px-2 space-y-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => handleNewChat()}
-              className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] font-medium text-foreground/90 hover:bg-accent transition-colors cursor-pointer"
-            >
-              <SquarePen className="h-4 w-4 text-muted-foreground" />
-              <span>New chat</span>
-              <span className="ml-auto text-[10px] font-mono text-muted-foreground/70">⌘⇧O</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setCommandOpen(true)}
-              className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-            >
-              <Search className="h-3.5 w-3.5" />
-              <span>Search</span>
-              <span className="ml-auto text-[10px] font-mono text-muted-foreground/70">⌘K</span>
-            </button>
-
-            {/* Compact Database Switcher Dropdown */}
-            <div className="relative pt-2">
-              <div className="px-2.5 pb-1 text-[10.5px] font-medium text-muted-foreground/80">
-                Database
-              </div>
-              <button
-                type="button"
-                onClick={() => (connections.length === 0 ? setWizardOpen(true) : setDbMenuOpen((o) => !o))}
-                className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-[12.5px] hover:bg-accent transition-colors cursor-pointer border border-border/70 bg-background/60"
-              >
-                {activeConnection ? (
-                  <>
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: activeConnection.color }}
-                    />
-                    <span className="truncate flex-1 text-left font-medium text-foreground">
-                      {activeConnection.name}
-                    </span>
-                    <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
-                  </>
-                ) : (
-                  <>
-                    <Plus className="h-3.5 w-3.5 text-muted-foreground" />
-                    <span className="text-muted-foreground flex-1 text-left">Connect database</span>
-                  </>
-                )}
-              </button>
-
-              {dbMenuOpen && (
-                <>
-                  <div className="fixed inset-0 z-30" onClick={() => setDbMenuOpen(false)} />
-                  <div className="absolute left-0 right-0 top-full mt-1 rounded-xl border border-border bg-popover shadow-xl p-1 z-40 space-y-0.5">
-                    {connections.map((conn) => (
-                      <div
-                        key={conn.id}
-                        onClick={() => {
-                          setActiveConnectionId(conn.id);
-                          setDbMenuOpen(false);
-                        }}
-                        className={cn(
-                          'group flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs cursor-pointer transition-colors',
-                          activeConnectionId === conn.id ? 'bg-accent text-foreground font-medium' : 'hover:bg-accent/60 text-muted-foreground'
-                        )}
-                      >
-                        <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: conn.color }} />
-                        <span className="truncate flex-1">{conn.name}</span>
-                        <span className="text-[10px] opacity-60 tabular-nums group-hover:hidden">{conn.tableCount}t</span>
-                        <button
-                          type="button"
-                          onClick={async (e) => {
-                            e.stopPropagation();
-                            await api.deleteConnection(conn.id);
-                            await loadConnections();
-                            await loadConversations();
-                            toast.success(`Removed ${conn.name}`);
-                          }}
-                          className="hidden group-hover:inline-flex p-0.5 hover:text-destructive cursor-pointer"
-                          title="Remove"
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
-                    ))}
-                    <div className="my-1 border-t border-border" />
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setDbMenuOpen(false);
-                        setWizardOpen(true);
-                      }}
-                      className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-foreground hover:bg-accent cursor-pointer"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add PostgreSQL DB
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Thread History & Pinned Artifacts */}
-          <div className="flex-1 overflow-y-auto px-2 py-4 space-y-4">
-            {artifacts.length > 0 && (
-              <div className="space-y-0.5">
-                <div className="px-2.5 pb-1 text-[10.5px] font-medium text-muted-foreground/80">
-                  Pinned
-                </div>
-                {artifacts.map((art) => (
-                  <button
-                    key={art.surfaceId}
-                    type="button"
-                    onClick={() => {
-                      setActiveDrawerSurfaceId(art.surfaceId);
-                      setDrawerTab('canvas');
-                      setDrawerOpen(true);
-                    }}
-                    className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] text-foreground/80 hover:bg-accent transition-colors cursor-pointer text-left"
-                  >
-                    <Pin className="h-3 w-3 text-muted-foreground shrink-0" />
-                    <span className="truncate">{art.title || 'Pinned Dashboard'}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {groupedConversations.length === 0 ? (
-              <div className="px-2.5 pt-2 text-[12px] text-muted-foreground/65">
-                Recent chats appear here
-              </div>
-            ) : (
-              groupedConversations.map(([group, list]) => (
-                <div key={group} className="space-y-0.5">
-                  <div className="px-2.5 pb-1 text-[10.5px] font-medium text-muted-foreground/80">
-                    {group}
-                  </div>
-                  {list.map((conv) => (
-                    <div
-                      key={conv.id}
-                      onClick={() => navigate({ to: '/t/$threadId', params: { threadId: conv.id } })}
-                      className={cn(
-                        'group flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] cursor-pointer transition-colors',
-                        activeConversationId === conv.id
-                          ? 'bg-accent text-foreground font-medium'
-                          : 'text-foreground/75 hover:bg-accent/60 hover:text-foreground'
-                      )}
-                    >
-                      <span className="truncate flex-1">{conv.title}</span>
-                      <button
-                        type="button"
-                        onClick={async (e) => {
-                          e.stopPropagation();
-                          await api.deleteConversation(conv.id);
-                          if (activeConversationId === conv.id) handleNewChat();
-                          await loadConversations();
-                        }}
-                        className="opacity-0 group-hover:opacity-100 p-0.5 text-muted-foreground hover:text-destructive cursor-pointer"
-                        aria-label="Delete chat"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              ))
-            )}
-          </div>
-
-          {/* Footer */}
-          <div className="p-2 border-t border-sidebar-border/80 flex items-center justify-between gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="flex-1 flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] text-muted-foreground hover:bg-accent hover:text-foreground transition-colors cursor-pointer"
-            >
-              <Settings className="h-3.5 w-3.5" />
-              <span>AI Providers</span>
-              <span
-                className={cn(
-                  'ml-auto h-1.5 w-1.5 rounded-full',
-                  settings?.hasGeminiKey || settings?.hasOpenRouterKey ? 'bg-emerald-500' : 'bg-amber-500'
-                )}
-              />
-            </button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setIsDark((d) => !d)}
-              aria-label="Toggle theme"
-              className="text-muted-foreground hover:text-foreground"
-            >
-              {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            </Button>
-          </div>
-        </aside>
-      )}
-
-      {/* ── Main Stage ── */}
       <div className="flex-1 min-w-0 h-full flex flex-col">
-        {/* Ultra-clean top bar */}
         <header className="h-12 px-4 flex items-center justify-between gap-3 shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             {!sidebarOpen && (
-              <Button variant="ghost" size="icon-sm" onClick={() => setSidebarOpen(true)} aria-label="Open sidebar">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setSidebarOpen(true)}
+                aria-label="Open sidebar"
+              >
                 <PanelLeft className="h-4 w-4 text-muted-foreground" />
               </Button>
             )}
             <span className="text-[13px] font-medium text-foreground/85 truncate">
               {activeConversation?.title && activeConversation.title !== 'New chat'
                 ? activeConversation.title
-                : activeConnection
-                  ? activeConnection.name
-                  : ''}
+                : (activeConnection?.name ?? '')}
             </span>
             {activeConnection && isNewChatView && (
               <span className="text-[12px] text-muted-foreground hidden sm:inline">
@@ -1157,42 +811,25 @@ export function App() {
           </div>
 
           <div className="flex items-center gap-0.5">
-            <Button
-              variant={drawerOpen && drawerTab === 'schema' ? 'secondary' : 'ghost'}
-              size="xs"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                setDrawerTab('schema');
-                setDrawerOpen((o) => (drawerTab === 'schema' ? !o : true));
-              }}
-            >
-              <Table2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Schema</span>
-            </Button>
-            <Button
-              variant={drawerOpen && drawerTab === 'sql' ? 'secondary' : 'ghost'}
-              size="xs"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                setDrawerTab('sql');
-                setDrawerOpen((o) => (drawerTab === 'sql' ? !o : true));
-              }}
-            >
-              <Code2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">SQL</span>
-            </Button>
-            <Button
-              variant={drawerOpen && drawerTab === 'canvas' ? 'secondary' : 'ghost'}
-              size="xs"
-              className="text-muted-foreground hover:text-foreground"
-              onClick={() => {
-                setDrawerTab('canvas');
-                setDrawerOpen((o) => (drawerTab === 'canvas' ? !o : true));
-              }}
-            >
-              <Maximize2 className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Canvas</span>
-            </Button>
+            {[
+              { tab: 'schema' as const, label: 'Schema', Icon: Table2 },
+              { tab: 'sql' as const, label: 'SQL', Icon: Code2 },
+              { tab: 'canvas' as const, label: 'Canvas', Icon: Maximize2 },
+            ].map(({ tab, label, Icon }) => (
+              <Button
+                key={tab}
+                variant={drawerOpen && drawerTab === tab ? 'secondary' : 'ghost'}
+                size="xs"
+                className="text-muted-foreground hover:text-foreground"
+                onClick={() => {
+                  setDrawerTab(tab);
+                  setDrawerOpen((o) => (drawerTab === tab ? !o : true));
+                }}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{label}</span>
+              </Button>
+            ))}
           </div>
         </header>
 
@@ -1203,201 +840,46 @@ export function App() {
         )}
 
         {isNewChatView ? (
-          /* ── Centered Welcome View (assistant-ui / ChatGPT / Claude pattern) ── */
-          <main className="flex-1 overflow-y-auto flex flex-col items-center justify-center px-6 pb-16">
-            {!activeConnection ? (
-              <div className="w-full max-w-lg text-center space-y-6">
-                <div className="space-y-2">
-                  <h1 className="text-[28px] font-semibold tracking-tight text-foreground">
-                    Chat with your database
-                  </h1>
-                  <p className="text-sm text-muted-foreground leading-relaxed">
-                    Connect PostgreSQL locally, discover tables and relationships, and explore your data with A2UI charts and tables.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center justify-center gap-2.5">
-                  <Button size="lg" onClick={handleQuickConnectSample} disabled={connectingSample}>
-                    {connectingSample ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-4 w-4" />
-                    )}
-                    Load Sample Database
-                  </Button>
-                  <Button size="lg" variant="outline" onClick={() => setWizardOpen(true)}>
-                    <Plus className="h-4 w-4" />
-                    Connect Postgres
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="w-full max-w-[720px] space-y-6">
-                <div className="text-center space-y-1">
-                  <h1 className="text-[26px] font-semibold tracking-tight text-foreground">
-                    What should we analyze?
-                  </h1>
-                </div>
-
-                {renderComposer('center')}
-
-                {starters.length > 0 && (
-                  <Suggestions>
-                    {starters.map((s, idx) => (
-                      <Suggestion key={idx} onClick={() => handleSend(s.prompt)}>
-                        {s.label}
-                      </Suggestion>
-                    ))}
-                  </Suggestions>
-                )}
-              </div>
-            )}
-          </main>
+          <WelcomeView
+            activeConnection={activeConnection}
+            connectingSample={connectingSample}
+            onQuickConnectSample={() => void handleQuickConnectSample()}
+            onOpenWizard={() => setWizardOpen(true)}
+            starters={starters}
+            onSelectStarter={(p) => void handleSend(p)}
+            composer={composerElement('center')}
+          />
         ) : (
-          /* ── Active Thread View (AI Elements Conversation + Docked Composer) ── */
           <>
-            <Conversation>
-              <ConversationContent className="max-w-[980px] mx-auto w-full pb-10">
-                {messages.map((msg) => {
-                  const stableKey = msg.clientKey ?? msg.id;
-                  if (msg.role === 'user') {
-                    return (
-                      <div key={stableKey} className="max-w-[740px] mx-auto w-full">
-                        <Message from="user">
-                          <MessageContent>{msg.contentMarkdown}</MessageContent>
-                        </Message>
-                      </div>
-                    );
-                  }
-
-                  const attachedSurface = surfaceByMessageId.get(msg.id);
-                  const isThisStreaming = isStreaming && streamingMsgKey === stableKey;
-                  const showSkeleton =
-                    isThisStreaming &&
-                    !attachedSurface &&
-                    msg.agentSteps.some(
-                      (s) =>
-                        s.label.toLowerCase().includes('sql') ||
-                        s.label.toLowerCase().includes('a2ui')
-                    );
-
-                  return (
-                    <div key={stableKey} className="space-y-4 w-full">
-                      <div className="max-w-[740px] mx-auto w-full">
-                        <Message from="assistant">
-                          <ChainOfThought steps={msg.agentSteps} />
-                          {msg.contentMarkdown && (
-                            <MessageContent>
-                              <MessageResponse>{msg.contentMarkdown}</MessageResponse>
-                            </MessageContent>
-                          )}
-                          {(msg.contentMarkdown || attachedSurface) && (
-                            <MessageActions
-                              className={cn(isThisStreaming && 'invisible pointer-events-none')}
-                              aria-hidden={isThisStreaming}
-                            >
-                              <MessageAction
-                                label="Copy response"
-                                onClick={async () => {
-                                  await navigator.clipboard.writeText(msg.contentMarkdown);
-                                  setCopiedId(msg.id);
-                                  setTimeout(() => setCopiedId(null), 1400);
-                                }}
-                              >
-                                {copiedId === msg.id ? (
-                                  <Check className="h-3.5 w-3.5 text-emerald-500" />
-                                ) : (
-                                  <Copy className="h-3.5 w-3.5" />
-                                )}
-                              </MessageAction>
-                              {attachedSurface && (
-                                <MessageAction
-                                  label="Inspect A2UI protocol"
-                                  onClick={() => stableOnInspectJson(attachedSurface)}
-                                >
-                                  <Braces className="h-3.5 w-3.5" />
-                                </MessageAction>
-                              )}
-                            </MessageActions>
-                          )}
-                        </Message>
-                      </div>
-
-                      {attachedSurface ? (
-                        isCanvasOpen ? (
-                          <div className="max-w-[740px] mx-auto w-full">
-                            <button
-                              type="button"
-                              onClick={() => setActiveDrawerSurfaceId(attachedSurface.surfaceId)}
-                              className={cn(
-                                'w-full text-left flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 transition-colors cursor-pointer',
-                                activeDrawerSurface?.surfaceId === attachedSurface.surfaceId
-                                  ? 'border-foreground/25 bg-accent text-foreground'
-                                  : 'border-border bg-card hover:bg-accent/60 text-foreground/85'
-                              )}
-                            >
-                              <div className="flex items-center gap-2.5 min-w-0">
-                                <Sparkles className="h-4 w-4 text-muted-foreground shrink-0" />
-                                <div className="min-w-0">
-                                  <div className="text-[13px] font-medium truncate">
-                                    {attachedSurface.title || 'A2UI Dashboard'}
-                                  </div>
-                                  <div className="text-[11px] text-muted-foreground">
-                                    {((attachedSurface.dataModel?.query as { rowCount?: number } | undefined)?.rowCount ?? 0).toLocaleString('en-US')} rows · A2UI v1.0
-                                  </div>
-                                </div>
-                              </div>
-                              <span className="text-[11.5px] font-medium text-muted-foreground shrink-0">
-                                {activeDrawerSurface?.surfaceId === attachedSurface.surfaceId
-                                  ? 'Open in Canvas'
-                                  : 'View in Canvas →'}
-                              </span>
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="max-w-[980px] mx-auto w-full">
-                            <A2uiSurfaceView
-                              key={attachedSurface.surfaceId}
-                              surface={attachedSurface}
-                              onAction={stableOnAction}
-                              onFollowUp={stableOnFollowUp}
-                              onTogglePin={stableOnTogglePin}
-                              onRefresh={stableOnRefresh}
-                              isRefreshing={refreshingSurfaceId === attachedSurface.surfaceId}
-                              onOpenInCanvas={stableOnOpenInCanvas}
-                              onInspectJson={stableOnInspectJson}
-                              onOpenSqlEditor={stableOnOpenSqlEditor}
-                            />
-                          </div>
-                        )
-                      ) : showSkeleton ? (
-                        isCanvasOpen ? (
-                          <div className="max-w-[740px] mx-auto w-full">
-                            <div className="flex items-center gap-2 rounded-xl border border-border bg-card px-3.5 py-2.5 text-xs text-muted-foreground">
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              <span>Updating Canvas…</span>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="max-w-[980px] mx-auto w-full">
-                            <A2uiSurfaceSkeleton />
-                          </div>
-                        )
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </ConversationContent>
-              <ConversationScrollButton />
-            </Conversation>
-
-            <div className="px-4 sm:px-6 pb-3 pt-2 shrink-0">
-              {renderComposer('docked')}
-            </div>
+            <ThreadMessageList
+              messages={messages}
+              surfaceByMessageId={surfaceByMessageId}
+              isStreaming={isStreaming}
+              streamingMsgKey={streamingMsgKey}
+              isCanvasOpen={isCanvasOpen}
+              activeDrawerSurfaceId={activeDrawerSurface?.surfaceId}
+              refreshingSurfaceId={refreshingSurfaceId}
+              copiedId={copiedId}
+              onCopyMessage={(id, text) => {
+                void navigator.clipboard.writeText(text).then(() => {
+                  setCopiedId(id);
+                  setTimeout(() => setCopiedId(null), 1400);
+                });
+              }}
+              onSelectDrawerSurface={setActiveDrawerSurfaceId}
+              onAction={stableOnAction}
+              onFollowUp={stableOnFollowUp}
+              onTogglePin={stableOnTogglePin}
+              onRefresh={stableOnRefresh}
+              onOpenInCanvas={stableOnOpenInCanvas}
+              onInspectJson={stableOnInspectJson}
+              onOpenSqlEditor={stableOnOpenSqlEditor}
+            />
+            <div className="px-4 sm:px-6 pb-3 pt-2 shrink-0">{composerElement('docked')}</div>
           </>
         )}
       </div>
 
-      {/* ── Right Drawer ── */}
       <RightDrawer
         open={drawerOpen}
         tab={drawerTab}
@@ -1419,7 +901,6 @@ export function App() {
         onRefreshSurface={stableOnRefresh}
       />
 
-      {/* ── Modals ── */}
       <AddDatabaseWizard
         open={wizardOpen}
         onOpenChange={setWizardOpen}
@@ -1434,15 +915,15 @@ export function App() {
         open={settingsOpen}
         onOpenChange={setSettingsOpen}
         settings={settings}
-        openRouterModels={openRouterModels.length > 0 ? openRouterModels : fallbackOpenRouterModels}
+        openRouterModels={activeOpenRouterModels}
         geminiModels={geminiModels}
         loadingOpenRouter={loadingOpenRouter}
         loadingGemini={loadingGemini}
-        onRefreshOpenRouter={() => loadOpenRouterModels(true)}
-        onRefreshGemini={() => loadGeminiModels(true)}
+        onRefreshOpenRouter={() => void loadOpenRouterModels(true)}
+        onRefreshGemini={() => void loadGeminiModels(true)}
         onSaved={() => {
-          loadSettings();
-          loadGeminiModels(true);
+          void loadSettings();
+          void loadGeminiModels(true);
         }}
       />
 
@@ -1454,7 +935,7 @@ export function App() {
         isDark={isDark}
         onNewChat={() => handleNewChat()}
         onAddDatabase={() => setWizardOpen(true)}
-        onSelectConnection={(id) => setActiveConnectionId(id)}
+        onSelectConnection={setActiveConnectionId}
         onSelectConversation={(id) => navigate({ to: '/t/$threadId', params: { threadId: id } })}
         onOpenDrawer={(t) => {
           setDrawerTab(t);

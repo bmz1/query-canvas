@@ -66,12 +66,15 @@ export function parsePostgresUri(uri: string): Partial<PostgresConnectionConfig>
     throw new Error('Connection URI must start with postgres:// or postgresql://');
   }
   const sslParam = parsed.searchParams.get('sslmode');
-  const sslMode: PostgresConnectionConfig['sslMode'] =
-    sslParam === 'require'
-      ? 'require'
-      : sslParam === 'verify-full'
-        ? 'verify-full'
-        : 'disable';
+  let sslMode: PostgresConnectionConfig['sslMode'] = 'disable';
+  switch (sslParam) {
+    case 'require':
+      sslMode = 'require';
+      break;
+    case 'verify-full':
+      sslMode = 'verify-full';
+      break;
+  }
   return {
     host: parsed.hostname || 'localhost',
     port: parsed.port ? Number(parsed.port) : 5432,

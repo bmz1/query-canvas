@@ -18,12 +18,17 @@
     "dev:web": "pnpm --filter @chat-with-db/web dev",
     "build": "pnpm -r --sort build",
     "typecheck": "pnpm -r --sort typecheck",
+    "lint": "oxlint apps packages",
+    "format": "oxfmt --write apps packages",
+    "format:check": "oxfmt --check apps packages",
     "test": "pnpm -r test",
     "db:up": "docker compose up -d",
     "db:down": "docker compose down",
     "db:reset": "docker compose down -v && docker compose up -d"
   },
   "devDependencies": {
+    "oxfmt": "^0.83.0",
+    "oxlint": "^1.98.0",
     "typescript": "^5.9.3"
   }
 }

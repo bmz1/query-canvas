@@ -105,7 +105,14 @@ export function validateReadOnlySql(rawSql: string, maxRows = 1000): SqlValidati
   }
 
   const root = statements[0]!;
-  const allowedRoots = new Set(['select', 'with', 'union', 'union all', 'values', 'with recursive']);
+  const allowedRoots = new Set([
+    'select',
+    'with',
+    'union',
+    'union all',
+    'values',
+    'with recursive',
+  ]);
   if (!allowedRoots.has(root.type)) {
     return {
       valid: false,

@@ -11,7 +11,12 @@ import {
 } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { api } from '@/lib/api';
-import type { LlmModelOption, LlmProviderId, SettingsResponse } from '@/lib/types';
+import type {
+  DecisionProviderSelection,
+  LlmModelOption,
+  LlmProviderId,
+  SettingsResponse,
+} from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -45,8 +50,11 @@ export function SettingsModal({
   const [defaultProvider, setDefaultProvider] = useState<LlmProviderId>('openrouter');
   const [defaultGeminiModel, setDefaultGeminiModel] = useState('gemini-3-flash-preview');
   const [defaultOpenRouterModel, setDefaultOpenRouterModel] = useState(
-    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free'
+    'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
   );
+  const [decisionProvider, setDecisionProvider] = useState<DecisionProviderSelection>('auto');
+  const [decisionGeminiModel, setDecisionGeminiModel] = useState('gemini-decision-2');
+  const [decisionOpenRouterModel, setDecisionOpenRouterModel] = useState('typesafe/jev-latest');
   const [onlyFreeOpenRouter, setOnlyFreeOpenRouter] = useState(false);
   const [saving, setSaving] = useState(false);
   const [testingProvider, setTestingProvider] = useState<LlmProviderId | null>(null);
@@ -56,6 +64,9 @@ export function SettingsModal({
       setDefaultProvider(settings.defaultProvider);
       setDefaultGeminiModel(settings.defaultGeminiModel);
       setDefaultOpenRouterModel(settings.defaultOpenRouterModel);
+      setDecisionProvider(settings.decisionProvider ?? 'auto');
+      setDecisionGeminiModel(settings.decisionGeminiModel || 'gemini-decision-2');
+      setDecisionOpenRouterModel(settings.decisionOpenRouterModel || 'typesafe/jev-latest');
       setGeminiKey('');
       setOpenRouterKey('');
     }
@@ -70,6 +81,9 @@ export function SettingsModal({
         defaultProvider,
         defaultGeminiModel,
         defaultOpenRouterModel,
+        decisionProvider,
+        decisionGeminiModel,
+        decisionOpenRouterModel,
       });
       setGeminiKey('');
       setOpenRouterKey('');
@@ -84,7 +98,9 @@ export function SettingsModal({
   };
 
   const handleClear = async (provider: LlmProviderId) => {
-    await api.updateSettings(provider === 'gemini' ? { clearGeminiKey: true } : { clearOpenRouterKey: true });
+    await api.updateSettings(
+      provider === 'gemini' ? { clearGeminiKey: true } : { clearOpenRouterKey: true },
+    );
     onSaved();
     toast.success(`Cleared ${provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API key`);
   };
@@ -92,15 +108,22 @@ export function SettingsModal({
   const handleTest = async (provider: LlmProviderId) => {
     setTestingProvider(provider);
     try {
-      if ((provider === 'gemini' && geminiKey.trim()) || (provider === 'openrouter' && openRouterKey.trim())) {
+      if (
+        (provider === 'gemini' && geminiKey.trim()) ||
+        (provider === 'openrouter' && openRouterKey.trim())
+      ) {
         await api.updateSettings({
-          ...(provider === 'gemini' ? { geminiApiKey: geminiKey.trim() } : { openRouterApiKey: openRouterKey.trim() }),
+          ...(provider === 'gemini'
+            ? { geminiApiKey: geminiKey.trim() }
+            : { openRouterApiKey: openRouterKey.trim() }),
         });
         onSaved();
       }
       const modelId = provider === 'gemini' ? defaultGeminiModel : defaultOpenRouterModel;
       const res = await api.testLlm(provider, modelId);
-      toast.success(`${provider === 'gemini' ? 'Gemini' : 'OpenRouter'} connected (${res.latencyMs}ms)`);
+      toast.success(
+        `${provider === 'gemini' ? 'Gemini' : 'OpenRouter'} connected (${res.latencyMs}ms)`,
+      );
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Connection test failed');
     } finally {
@@ -110,7 +133,7 @@ export function SettingsModal({
 
   // Show tool-capable OpenRouter models from live API (keep currently selected value selectable even if filtered)
   const orOptions = openRouterModels
-    .filter((m) => (m.supportsTools !== false) && (!onlyFreeOpenRouter || m.isFree))
+    .filter((m) => m.supportsTools !== false && (!onlyFreeOpenRouter || m.isFree))
     .slice(0, 180);
   const orHasCurrent = orOptions.some((m) => m.id === defaultOpenRouterModel);
   const gemHasCurrent = geminiModels.some((m) => m.id === defaultGeminiModel);
@@ -121,7 +144,8 @@ export function SettingsModal({
         <DialogHeader className="border-b border-border/80">
           <DialogTitle>AI Providers</DialogTitle>
           <DialogDescription>
-            Keys are encrypted locally with AES-256-GCM. Default models load directly from each provider API.
+            Keys are encrypted locally with AES-256-GCM. Default models load directly from each
+            provider API.
           </DialogDescription>
         </DialogHeader>
 
@@ -133,7 +157,7 @@ export function SettingsModal({
                 <span
                   className={cn(
                     'h-2 w-2 rounded-full shrink-0',
-                    settings?.hasOpenRouterKey ? 'bg-emerald-500' : 'bg-muted-foreground/35'
+                    settings?.hasOpenRouterKey ? 'bg-emerald-500' : 'bg-muted-foreground/35',
                   )}
                 />
                 <span className="text-[13.5px] font-medium text-foreground">OpenRouter</span>
@@ -171,7 +195,9 @@ export function SettingsModal({
                 type="password"
                 value={openRouterKey}
                 onChange={(e) => setOpenRouterKey(e.target.value)}
-                placeholder={settings?.hasOpenRouterKey ? 'Enter new key to replace…' : 'sk-or-v1-…'}
+                placeholder={
+                  settings?.hasOpenRouterKey ? 'Enter new key to replace…' : 'sk-or-v1-…'
+                }
                 className="font-mono text-xs h-8 bg-muted/40 border-transparent focus-visible:border-input"
               />
 
@@ -184,7 +210,9 @@ export function SettingsModal({
                       onClick={() => setOnlyFreeOpenRouter((v) => !v)}
                       className={cn(
                         'cursor-pointer transition-colors',
-                        onlyFreeOpenRouter ? 'text-emerald-600 dark:text-emerald-400 font-medium' : 'hover:text-foreground'
+                        onlyFreeOpenRouter
+                          ? 'text-emerald-600 dark:text-emerald-400 font-medium'
+                          : 'hover:text-foreground',
                       )}
                     >
                       {onlyFreeOpenRouter ? 'Free only ✓' : 'Free only'}
@@ -210,7 +238,8 @@ export function SettingsModal({
                     )}
                     {orOptions.map((m) => (
                       <option key={m.id} value={m.id}>
-                        {m.label}{m.isFree ? ' (Free)' : ''} — {m.id}
+                        {m.label}
+                        {m.isFree ? ' (Free)' : ''} — {m.id}
                       </option>
                     ))}
                   </select>
@@ -227,7 +256,7 @@ export function SettingsModal({
                 <span
                   className={cn(
                     'h-2 w-2 rounded-full shrink-0',
-                    settings?.hasGeminiKey ? 'bg-emerald-500' : 'bg-muted-foreground/35'
+                    settings?.hasGeminiKey ? 'bg-emerald-500' : 'bg-muted-foreground/35',
                   )}
                 />
                 <span className="text-[13.5px] font-medium text-foreground">Google Gemini</span>
@@ -272,7 +301,11 @@ export function SettingsModal({
               <div className="space-y-1">
                 <div className="flex items-center justify-between text-[11px] text-muted-foreground">
                   <span>
-                    Default model ({settings?.hasGeminiKey ? `${geminiModels.length} from API` : 'save key to load live list'})
+                    Default model (
+                    {settings?.hasGeminiKey
+                      ? `${geminiModels.length} from API`
+                      : 'save key to load live list'}
+                    )
                   </span>
                   <button
                     type="button"
@@ -308,7 +341,9 @@ export function SettingsModal({
           <section className="px-6 py-3.5 flex items-center justify-between gap-4">
             <div>
               <div className="text-[13px] font-medium text-foreground">Default provider</div>
-              <div className="text-[11.5px] text-muted-foreground">Used when starting a new conversation</div>
+              <div className="text-[11.5px] text-muted-foreground">
+                Used when starting a new conversation
+              </div>
             </div>
             <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs font-medium shrink-0">
               {(['openrouter', 'gemini'] as LlmProviderId[]).map((p) => (
@@ -320,7 +355,7 @@ export function SettingsModal({
                     'rounded-md px-3 py-1 transition-all cursor-pointer',
                     defaultProvider === p
                       ? 'bg-background text-foreground shadow-xs'
-                      : 'text-muted-foreground hover:text-foreground'
+                      : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
                   {p === 'openrouter' ? 'OpenRouter' : 'Gemini'}
@@ -328,11 +363,70 @@ export function SettingsModal({
               ))}
             </div>
           </section>
+
+          {/* Decision model */}
+          <section className="px-6 py-4 space-y-3">
+            <div className="flex items-center justify-between gap-4">
+              <div>
+                <div className="text-[13px] font-medium text-foreground">Decision model</div>
+                <div className="text-[11.5px] text-muted-foreground">
+                  Single-pass UI &amp; chart selection (metadata only, zero output tokens)
+                </div>
+              </div>
+              <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs font-medium shrink-0">
+                {(
+                  [
+                    { id: 'auto', label: 'Auto' },
+                    { id: 'gemini', label: 'Gemini' },
+                    { id: 'openrouter', label: 'Jev' },
+                    { id: 'none', label: 'Off' },
+                  ] as Array<{ id: DecisionProviderSelection; label: string }>
+                ).map((opt) => (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setDecisionProvider(opt.id)}
+                    className={cn(
+                      'rounded-md px-2.5 py-1 transition-all cursor-pointer',
+                      decisionProvider === opt.id
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {decisionProvider === 'gemini' && (
+              <Input
+                value={decisionGeminiModel}
+                onChange={(e) => setDecisionGeminiModel(e.target.value)}
+                placeholder="gemini-decision-2"
+                className="font-mono text-xs h-8 bg-muted/40 border-transparent focus-visible:border-input"
+              />
+            )}
+            {decisionProvider === 'openrouter' && (
+              <Input
+                value={decisionOpenRouterModel}
+                onChange={(e) => setDecisionOpenRouterModel(e.target.value)}
+                placeholder="typesafe/jev-latest"
+                className="font-mono text-xs h-8 bg-muted/40 border-transparent focus-visible:border-input"
+              />
+            )}
+            {decisionProvider === 'auto' && (
+              <div className="text-[11px] text-muted-foreground font-mono">
+                Prefers {decisionGeminiModel} when Gemini key is set, else {decisionOpenRouterModel}
+              </div>
+            )}
+          </section>
         </div>
 
         <DialogFooter>
           <span className="text-[11px] text-muted-foreground truncate">
-            Read-only AST · max {settings?.sqlMaxRows ?? 1000} rows · {(settings?.sqlStatementTimeoutMs ?? 10000) / 1000}s timeout
+            Read-only AST · max {settings?.sqlMaxRows ?? 1000} rows ·{' '}
+            {(settings?.sqlStatementTimeoutMs ?? 10000) / 1000}s timeout
           </span>
           <div className="flex items-center gap-2 shrink-0">
             <Button variant="ghost" size="sm" onClick={() => onOpenChange(false)}>

@@ -1,6 +1,7 @@
 import type { A2uiComponent, A2uiServerMessage } from '@chat-with-db/a2ui-catalog';
 
 export type LlmProviderId = 'gemini' | 'openrouter';
+export type DecisionProviderSelection = 'auto' | 'gemini' | 'openrouter' | 'none';
 
 export interface LlmModelOption {
   provider: LlmProviderId;
@@ -18,6 +19,9 @@ export interface SettingsResponse {
   defaultProvider: LlmProviderId;
   defaultGeminiModel: string;
   defaultOpenRouterModel: string;
+  decisionProvider: DecisionProviderSelection;
+  decisionGeminiModel: string;
+  decisionOpenRouterModel: string;
   hasGeminiKey: boolean;
   hasOpenRouterKey: boolean;
   geminiKeyHint: string;

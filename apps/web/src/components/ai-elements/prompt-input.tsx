@@ -1,4 +1,9 @@
-import { forwardRef, type HTMLAttributes, type ReactNode, type TextareaHTMLAttributes } from 'react';
+import {
+  forwardRef,
+  type HTMLAttributes,
+  type ReactNode,
+  type TextareaHTMLAttributes,
+} from 'react';
 import { ArrowUp, Square } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
@@ -8,7 +13,7 @@ export function PromptInput({ className, children, ...props }: HTMLAttributes<HT
     <div
       className={cn(
         'relative rounded-3xl border border-input bg-card shadow-[0_2px_16px_rgba(0,0,0,0.04)] dark:shadow-[0_2px_20px_rgba(0,0,0,0.32)] transition-colors focus-within:border-foreground/25',
-        className
+        className,
       )}
       {...props}
     >
@@ -26,7 +31,7 @@ export const PromptInputTextarea = forwardRef<
     rows={1}
     className={cn(
       'w-full bg-transparent px-4 pt-3.5 pb-1.5 text-[14.5px] leading-relaxed resize-none outline-none placeholder:text-muted-foreground/80 max-h-[200px]',
-      className
+      className,
     )}
     {...props}
   />
@@ -35,11 +40,21 @@ PromptInputTextarea.displayName = 'PromptInputTextarea';
 
 export function PromptInputFooter({ className, ...props }: HTMLAttributes<HTMLDivElement>) {
   return (
-    <div className={cn('flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1 flex-nowrap', className)} {...props} />
+    <div
+      className={cn(
+        'flex items-center justify-between gap-2 px-2.5 pb-2.5 pt-1 flex-nowrap',
+        className,
+      )}
+      {...props}
+    />
   );
 }
 
-export function PromptInputTools({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {
+export function PromptInputTools({
+  className,
+  children,
+  ...props
+}: HTMLAttributes<HTMLDivElement>) {
   return (
     <div className={cn('flex items-center gap-1 min-w-0', className)} {...props}>
       {children}

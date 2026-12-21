@@ -67,7 +67,10 @@ export function CommandPalette({
               No matching commands.
             </Command.Empty>
 
-            <Command.Group heading="Actions" className="text-[10.5px] font-medium text-muted-foreground px-2 pt-1">
+            <Command.Group
+              heading="Actions"
+              className="text-[10.5px] font-medium text-muted-foreground px-2 pt-1"
+            >
               <Command.Item
                 onSelect={() => run(onNewChat)}
                 className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-foreground aria-selected:bg-accent cursor-pointer mt-1"
@@ -108,29 +111,44 @@ export function CommandPalette({
                 onSelect={() => run(onToggleTheme)}
                 className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-foreground aria-selected:bg-accent cursor-pointer"
               >
-                {isDark ? <Sun className="h-3.5 w-3.5 text-muted-foreground" /> : <Moon className="h-3.5 w-3.5 text-muted-foreground" />}
+                {isDark ? (
+                  <Sun className="h-3.5 w-3.5 text-muted-foreground" />
+                ) : (
+                  <Moon className="h-3.5 w-3.5 text-muted-foreground" />
+                )}
                 <span className="flex-1">Switch to {isDark ? 'light' : 'dark'} mode</span>
               </Command.Item>
             </Command.Group>
 
             {connections.length > 0 && (
-              <Command.Group heading="Databases" className="text-[10.5px] font-medium text-muted-foreground px-2 pt-1">
+              <Command.Group
+                heading="Databases"
+                className="text-[10.5px] font-medium text-muted-foreground px-2 pt-1"
+              >
                 {connections.map((c) => (
                   <Command.Item
                     key={c.id}
                     onSelect={() => run(() => onSelectConnection(c.id))}
                     className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-foreground aria-selected:bg-accent cursor-pointer mt-1"
                   >
-                    <span className="h-2 w-2 rounded-full shrink-0" style={{ backgroundColor: c.color }} />
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: c.color }}
+                    />
                     <span className="flex-1 truncate">{c.name}</span>
-                    <span className="text-[11px] text-muted-foreground tabular-nums">{c.tableCount} tables</span>
+                    <span className="text-[11px] text-muted-foreground tabular-nums">
+                      {c.tableCount} tables
+                    </span>
                   </Command.Item>
                 ))}
               </Command.Group>
             )}
 
             {conversations.length > 0 && (
-              <Command.Group heading="Recent chats" className="text-[10.5px] font-medium text-muted-foreground px-2 pt-1">
+              <Command.Group
+                heading="Recent chats"
+                className="text-[10.5px] font-medium text-muted-foreground px-2 pt-1"
+              >
                 {conversations.slice(0, 8).map((c) => (
                   <Command.Item
                     key={c.id}

@@ -27,7 +27,12 @@ import {
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
-import type { ConnectionSummary, DiscoveredObject, DiscoveredSchema, PrivilegeAudit } from '@/lib/types';
+import type {
+  ConnectionSummary,
+  DiscoveredObject,
+  DiscoveredSchema,
+  PrivilegeAudit,
+} from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { toast } from 'sonner';
 
@@ -72,7 +77,10 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
 
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
-  const [testResult, setTestResult] = useState<{ latencyMs: number; audit?: PrivilegeAudit } | null>(null);
+  const [testResult, setTestResult] = useState<{
+    latencyMs: number;
+    audit?: PrivilegeAudit;
+  } | null>(null);
 
   const [discovering, setDiscovering] = useState(false);
   const [createdConn, setCreatedConn] = useState<ConnectionSummary | null>(null);
@@ -197,7 +205,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
           tableName: o.tableName,
           isIncluded: o.isIncluded,
           description: o.description,
-        }))
+        })),
       );
       await api.updateConnection(createdConn.id, { privacyMode });
       setStep(4);
@@ -214,7 +222,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
     return curatedObjects.filter(
       (o) =>
         `${o.schemaName}.${o.tableName}`.toLowerCase().includes(q) ||
-        o.columns.some((c) => c.columnName.toLowerCase().includes(q))
+        o.columns.some((c) => c.columnName.toLowerCase().includes(q)),
     );
   }, [curatedObjects, schemaSearch]);
 
@@ -239,22 +247,23 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
             {STEPS.map((item) => {
               const active = step === item.n;
               const done = step > item.n;
+              let labelTone = 'text-muted-foreground/60';
+              if (active) labelTone = 'text-foreground font-medium';
+              else if (done) labelTone = 'text-foreground/70';
+
+              let badgeTone = 'bg-muted text-muted-foreground';
+              if (done) badgeTone = 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400';
+              else if (active) badgeTone = 'bg-foreground text-background';
+
               return (
                 <div
                   key={item.n}
-                  className={cn(
-                    'flex items-center gap-1.5 transition-colors',
-                    active ? 'text-foreground font-medium' : done ? 'text-foreground/70' : 'text-muted-foreground/60'
-                  )}
+                  className={cn('flex items-center gap-1.5 transition-colors', labelTone)}
                 >
                   <span
                     className={cn(
                       'inline-flex h-4.5 w-4.5 items-center justify-center rounded-full text-[10px] font-medium',
-                      done
-                        ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                        : active
-                          ? 'bg-foreground text-background'
-                          : 'bg-muted text-muted-foreground'
+                      badgeTone,
                     )}
                   >
                     {done ? <Check className="h-2.5 w-2.5" /> : item.n}
@@ -275,13 +284,20 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                 <div className="flex items-center gap-2.5 min-w-0">
                   <Database className="h-4 w-4 text-emerald-500 shrink-0" />
                   <div className="min-w-0">
-                    <div className="text-xs font-medium text-foreground">Northstar Cloud (Sample)</div>
+                    <div className="text-xs font-medium text-foreground">
+                      Northstar Cloud (Sample)
+                    </div>
                     <div className="text-[11px] text-muted-foreground truncate">
                       Docker Postgres · 9 tables, 2 views, read-only role
                     </div>
                   </div>
                 </div>
-                <Button size="xs" variant="outline" onClick={handleConnectSample} disabled={discovering}>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  onClick={handleConnectSample}
+                  disabled={discovering}
+                >
                   {discovering ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
                   Load
                 </Button>
@@ -296,7 +312,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                     onClick={() => setInputMode(m)}
                     className={cn(
                       'rounded-md px-3 py-1 transition-all cursor-pointer',
-                      inputMode === m ? 'bg-background text-foreground shadow-xs' : 'text-muted-foreground hover:text-foreground'
+                      inputMode === m
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
                     )}
                   >
                     {m === 'form' ? 'Connection form' : 'Paste URI'}
@@ -323,7 +341,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                 <div className="space-y-3">
                   <div className="grid grid-cols-[1fr_auto] gap-3 items-end">
                     <div className="space-y-1">
-                      <label className="text-[11.5px] font-medium text-muted-foreground block">Display name</label>
+                      <label className="text-[11.5px] font-medium text-muted-foreground block">
+                        Display name
+                      </label>
                       <Input
                         value={name}
                         onChange={(e) => setName(e.target.value)}
@@ -340,7 +360,8 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                           aria-label={`Color ${c}`}
                           className={cn(
                             'h-4 w-4 rounded-full transition-transform cursor-pointer',
-                            color === c && 'ring-2 ring-offset-2 ring-offset-popover ring-foreground scale-110'
+                            color === c &&
+                              'ring-2 ring-offset-2 ring-offset-popover ring-foreground scale-110',
                           )}
                           style={{ backgroundColor: c }}
                         />
@@ -350,7 +371,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
 
                   <div className="grid grid-cols-[1fr_92px] gap-3">
                     <div className="space-y-1">
-                      <label className="text-[11.5px] font-medium text-muted-foreground block">Host</label>
+                      <label className="text-[11.5px] font-medium text-muted-foreground block">
+                        Host
+                      </label>
                       <Input
                         value={host}
                         onChange={(e) => setHost(e.target.value)}
@@ -359,7 +382,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11.5px] font-medium text-muted-foreground block">Port</label>
+                      <label className="text-[11.5px] font-medium text-muted-foreground block">
+                        Port
+                      </label>
                       <Input
                         value={port}
                         onChange={(e) => setPort(e.target.value)}
@@ -371,7 +396,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
 
                   <div className="grid grid-cols-2 gap-3 items-end">
                     <div className="space-y-1">
-                      <label className="text-[11.5px] font-medium text-muted-foreground block">Database</label>
+                      <label className="text-[11.5px] font-medium text-muted-foreground block">
+                        Database
+                      </label>
                       <Input
                         value={database}
                         onChange={(e) => setDatabase(e.target.value)}
@@ -380,7 +407,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11.5px] font-medium text-muted-foreground block">SSL mode</label>
+                      <label className="text-[11.5px] font-medium text-muted-foreground block">
+                        SSL mode
+                      </label>
                       <div className="relative">
                         <select
                           value={sslMode}
@@ -398,7 +427,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
 
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1">
-                      <label className="text-[11.5px] font-medium text-muted-foreground block">Username</label>
+                      <label className="text-[11.5px] font-medium text-muted-foreground block">
+                        Username
+                      </label>
                       <Input
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
@@ -407,7 +438,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                       />
                     </div>
                     <div className="space-y-1">
-                      <label className="text-[11.5px] font-medium text-muted-foreground block">Password</label>
+                      <label className="text-[11.5px] font-medium text-muted-foreground block">
+                        Password
+                      </label>
                       <Input
                         type="password"
                         value={password}
@@ -432,7 +465,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                   onClick={() => setShowHelper((v) => !v)}
                   className="text-[11.5px] text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                 >
-                  {showHelper ? 'Hide read-only role SQL' : 'Need a read-only PostgreSQL role? Show SQL'}
+                  {showHelper
+                    ? 'Hide read-only role SQL'
+                    : 'Need a read-only PostgreSQL role? Show SQL'}
                 </button>
                 {showHelper && (
                   <div className="mt-2 rounded-lg bg-muted/50 p-3 space-y-2">
@@ -448,7 +483,11 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                         setTimeout(() => setCopiedSql(false), 1500);
                       }}
                     >
-                      {copiedSql ? <Check className="h-3 w-3 text-emerald-500" /> : <Copy className="h-3 w-3" />}
+                      {copiedSql ? (
+                        <Check className="h-3 w-3 text-emerald-500" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
                       Copy SQL
                     </Button>
                   </div>
@@ -493,7 +532,8 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                     <div>
                       <div className="font-medium text-foreground">Write-capable role detected</div>
                       <div className="text-muted-foreground mt-0.5">
-                        QueryCanvas still enforces AST validation and <code className="font-mono">BEGIN READ ONLY</code> transactions.
+                        QueryCanvas still enforces AST validation and{' '}
+                        <code className="font-mono">BEGIN READ ONLY</code> transactions.
                       </div>
                     </div>
                   </>
@@ -526,18 +566,29 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                         onClick={() => setPrivacyMode(opt.id)}
                         className={cn(
                           'w-full text-left flex items-start gap-3 rounded-lg px-3.5 py-2.5 transition-colors cursor-pointer',
-                          active ? 'bg-accent text-foreground' : 'hover:bg-muted/50 text-muted-foreground'
+                          active
+                            ? 'bg-accent text-foreground'
+                            : 'hover:bg-muted/50 text-muted-foreground',
                         )}
                       >
-                        <Icon className={cn('h-4 w-4 shrink-0 mt-0.5', active ? 'text-foreground' : 'text-muted-foreground')} />
+                        <Icon
+                          className={cn(
+                            'h-4 w-4 shrink-0 mt-0.5',
+                            active ? 'text-foreground' : 'text-muted-foreground',
+                          )}
+                        />
                         <div className="flex-1 min-w-0">
                           <div className="text-xs font-medium text-foreground">{opt.title}</div>
-                          <div className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">{opt.desc}</div>
+                          <div className="text-[11px] text-muted-foreground leading-relaxed mt-0.5">
+                            {opt.desc}
+                          </div>
                         </div>
                         <span
                           className={cn(
                             'mt-1 h-3.5 w-3.5 rounded-full border shrink-0 flex items-center justify-center',
-                            active ? 'border-foreground bg-foreground' : 'border-muted-foreground/40'
+                            active
+                              ? 'border-foreground bg-foreground'
+                              : 'border-muted-foreground/40',
                           )}
                         >
                           {active && <span className="h-1.5 w-1.5 rounded-full bg-background" />}
@@ -548,9 +599,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                 </div>
               </div>
 
-              {testError && (
-                <div className="px-6 py-3 text-xs text-destructive">{testError}</div>
-              )}
+              {testError && <div className="px-6 py-3 text-xs text-destructive">{testError}</div>}
             </div>
           )}
 
@@ -558,7 +607,8 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
             <div className="flex flex-col">
               <div className="px-6 py-3 border-b border-border/70 flex items-center justify-between gap-3 sticky top-0 bg-popover z-10">
                 <div className="text-[12px] text-muted-foreground tabular-nums">
-                  <strong className="text-foreground">{includedCount}</strong> / {curatedObjects.length} included · {totalCols} columns
+                  <strong className="text-foreground">{includedCount}</strong> /{' '}
+                  {curatedObjects.length} included · {totalCols} columns
                 </div>
                 <div className="relative w-48">
                   <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -577,7 +627,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                     key={`${obj.schemaName}.${obj.tableName}`}
                     className={cn(
                       'px-6 py-2.5 space-y-1.5 transition-opacity',
-                      !obj.isIncluded && 'opacity-50'
+                      !obj.isIncluded && 'opacity-50',
                     )}
                   >
                     <div className="flex items-center justify-between gap-3">
@@ -596,8 +646,8 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                             prev.map((item) =>
                               item.schemaName === obj.schemaName && item.tableName === obj.tableName
                                 ? { ...item, isIncluded: checked }
-                                : item
-                            )
+                                : item,
+                            ),
                           )
                         }
                       />
@@ -611,8 +661,8 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                             prev.map((item) =>
                               item.schemaName === obj.schemaName && item.tableName === obj.tableName
                                 ? { ...item, description: e.target.value }
-                                : item
-                            )
+                                : item,
+                            ),
                           )
                         }
                         placeholder="Optional AI context hint…"
@@ -633,7 +683,8 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                   {createdConn.name} is ready
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  {includedCount} tables &amp; views · {totalCols} columns · {discoveredSchema?.relationshipCount ?? 0} foreign keys
+                  {includedCount} tables &amp; views · {totalCols} columns ·{' '}
+                  {discoveredSchema?.relationshipCount ?? 0} foreign keys
                 </p>
               </div>
             </div>
@@ -643,7 +694,11 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
         <DialogFooter>
           <div>
             {step > 1 && step < 4 && (
-              <Button variant="ghost" size="sm" onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3)}>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setStep((s) => (s - 1) as 1 | 2 | 3)}
+              >
                 <ChevronLeft className="h-3.5 w-3.5" />
                 Back
               </Button>
@@ -651,7 +706,11 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
           </div>
           <div className="flex items-center gap-2">
             {step === 1 && (
-              <Button size="sm" onClick={handleTest} disabled={testing || !host || !database || !username}>
+              <Button
+                size="sm"
+                onClick={handleTest}
+                disabled={testing || !host || !database || !username}
+              >
                 {testing && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Test connection
                 <ChevronRight className="h-3.5 w-3.5" />
@@ -665,7 +724,11 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
               </Button>
             )}
             {step === 3 && (
-              <Button size="sm" onClick={handleSaveCuration} disabled={savingCuration || includedCount === 0}>
+              <Button
+                size="sm"
+                onClick={handleSaveCuration}
+                disabled={savingCuration || includedCount === 0}
+              >
                 {savingCuration && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 Save schema
                 <ChevronRight className="h-3.5 w-3.5" />

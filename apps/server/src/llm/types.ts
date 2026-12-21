@@ -1,4 +1,5 @@
 export type LlmProviderId = 'gemini' | 'openrouter';
+export type DecisionProviderSelection = 'auto' | 'gemini' | 'openrouter' | 'none';
 
 export interface LlmModelOption {
   provider: LlmProviderId;
@@ -72,4 +73,7 @@ export interface StoredProviderSettings {
   defaultProvider?: LlmProviderId;
   defaultGeminiModel?: string;
   defaultOpenRouterModel?: string;
+  decisionProvider?: DecisionProviderSelection;
+  decisionGeminiModel?: string;
+  decisionOpenRouterModel?: string;
 }

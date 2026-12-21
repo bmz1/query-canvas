@@ -14,7 +14,7 @@ export function Message({
       className={cn(
         'group flex w-full flex-col gap-2',
         from === 'user' ? 'is-user items-end' : 'is-assistant items-start',
-        className
+        className,
       )}
       {...props}
     />
@@ -28,7 +28,7 @@ export function MessageContent({ className, children, ...props }: HTMLAttributes
         'min-w-0 max-w-full text-[14.5px] leading-relaxed',
         'group-[.is-user]:max-w-[78%] group-[.is-user]:rounded-2xl group-[.is-user]:bg-secondary group-[.is-user]:px-4 group-[.is-user]:py-2.5 group-[.is-user]:text-foreground',
         'group-[.is-assistant]:w-full group-[.is-assistant]:text-foreground',
-        className
+        className,
       )}
       {...props}
     >
@@ -41,7 +41,10 @@ export function MessageContent({ className, children, ...props }: HTMLAttributes
 function unwrapNarrative(raw: string): string {
   const trimmed = raw.trim();
   if (!trimmed.startsWith('{') && !trimmed.startsWith('```')) return raw;
-  const unfenced = trimmed.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim();
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim();
   if (!unfenced.startsWith('{') || !unfenced.includes('"narrative"')) return raw;
   try {
     const parsed = JSON.parse(unfenced) as { narrative?: unknown };
@@ -54,7 +57,13 @@ function unwrapNarrative(raw: string): string {
   return raw;
 }
 
-export const MessageResponse = memo(function MessageResponse({ children, className }: { children: string; className?: string }) {
+export const MessageResponse = memo(function MessageResponse({
+  children,
+  className,
+}: {
+  children: string;
+  className?: string;
+}) {
   return (
     <div className={cn('prose-chat', className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{unwrapNarrative(children)}</ReactMarkdown>
@@ -67,7 +76,7 @@ export function MessageActions({ className, ...props }: HTMLAttributes<HTMLDivEl
     <div
       className={cn(
         'flex items-center gap-0.5 text-muted-foreground opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity',
-        className
+        className,
       )}
       {...props}
     />

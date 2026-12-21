@@ -47,7 +47,7 @@ export function ConversationScrollButton({ className, ...props }: ComponentProps
       aria-label="Scroll to bottom"
       className={cn(
         'absolute bottom-4 right-5 rounded-full bg-background/95 backdrop-blur-sm shadow-md border-border z-20',
-        className
+        className,
       )}
       {...props}
     >

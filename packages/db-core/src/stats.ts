@@ -6,7 +6,11 @@ const NUMERIC_OIDS = new Set([20, 21, 23, 700, 701, 1700]); // int8, int2, int4,
 const DATE_OIDS = new Set([1082, 1083, 1114, 1184, 1266]); // date, time, timestamp, timestamptz, timetz
 const BOOL_OIDS = new Set([16]);
 
-function inferSemanticType(name: string, field?: FieldDef, sampleValues: unknown[] = []): QueryColumnMeta['semanticType'] {
+function inferSemanticType(
+  name: string,
+  field?: FieldDef,
+  sampleValues: unknown[] = [],
+): QueryColumnMeta['semanticType'] {
   if (field) {
     if (BOOL_OIDS.has(field.dataTypeID)) return 'boolean';
     if (DATE_OIDS.has(field.dataTypeID)) return 'date';
@@ -17,7 +21,9 @@ function inferSemanticType(name: string, field?: FieldDef, sampleValues: unknown
   if (nonNull.every((v) => typeof v === 'boolean')) return 'boolean';
   if (nonNull.every((v) => typeof v === 'number')) return 'number';
   if (
-    nonNull.every((v) => v instanceof Date || (typeof v === 'string' && /^\d{4}-\d{2}(-\d{2})?/.test(v))) &&
+    nonNull.every(
+      (v) => v instanceof Date || (typeof v === 'string' && /^\d{4}-\d{2}(-\d{2})?/.test(v)),
+    ) &&
     /(date|month|week|day|year|_at$|time|period)/i.test(name)
   ) {
     return 'date';
@@ -29,7 +35,10 @@ function inferSemanticType(name: string, field?: FieldDef, sampleValues: unknown
   return 'string';
 }
 
-function guessFormat(name: string, semanticType: QueryColumnMeta['semanticType']): QueryColumnMeta['format'] {
+function guessFormat(
+  name: string,
+  semanticType: QueryColumnMeta['semanticType'],
+): QueryColumnMeta['format'] {
   const lower = name.toLowerCase();
   if (semanticType === 'boolean') return 'boolean';
   if (semanticType === 'date') {
@@ -50,12 +59,23 @@ function guessFormat(name: string, semanticType: QueryColumnMeta['semanticType']
     ) {
       return 'currency';
     }
-    if (lower.endsWith('_pct') || lower.includes('percent') || lower.includes('margin') || lower.includes('rate')) {
+    if (
+      lower.endsWith('_pct') ||
+      lower.includes('percent') ||
+      lower.includes('margin') ||
+      lower.includes('rate')
+    ) {
       return 'percent';
     }
     return 'number';
   }
-  if (lower === 'status' || lower === 'segment' || lower === 'region' || lower === 'role' || lower === 'reason') {
+  if (
+    lower === 'status' ||
+    lower === 'segment' ||
+    lower === 'region' ||
+    lower === 'role' ||
+    lower === 'reason'
+  ) {
     return 'badge';
   }
   if (lower === 'id' || lower.endsWith('_id') || lower.includes('number') || lower === 'sku') {
@@ -67,7 +87,7 @@ function guessFormat(name: string, semanticType: QueryColumnMeta['semanticType']
 /** Normalize pg row values (convert numeric strings/Dates cleanly for charts & tables). */
 export function normalizeRowsAndStats(
   fields: FieldDef[],
-  rawRows: Record<string, unknown>[]
+  rawRows: Record<string, unknown>[],
 ): { columns: QueryColumnMeta[]; rows: Record<string, unknown>[] } {
   const colNames = fields.length > 0 ? fields.map((f) => f.name) : Object.keys(rawRows[0] ?? {});
   const fieldByName = new Map(fields.map((f) => [f.name, f]));

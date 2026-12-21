@@ -5,11 +5,59 @@ import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
 const SQL_KEYWORDS = new Set([
-  'SELECT', 'FROM', 'WHERE', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'FULL', 'CROSS', 'ON',
-  'GROUP', 'BY', 'ORDER', 'HAVING', 'LIMIT', 'OFFSET', 'WITH', 'AS', 'AND', 'OR', 'NOT', 'IN',
-  'IS', 'NULL', 'CASE', 'WHEN', 'THEN', 'ELSE', 'END', 'DISTINCT', 'UNION', 'ALL', 'ASC', 'DESC',
-  'COUNT', 'SUM', 'AVG', 'MIN', 'MAX', 'COALESCE', 'ROUND', 'DATE_TRUNC', 'TO_CHAR', 'FILTER',
-  'OVER', 'PARTITION', 'CAST', 'BETWEEN', 'EXISTS', 'TRUE', 'FALSE', 'INTERVAL',
+  'SELECT',
+  'FROM',
+  'WHERE',
+  'JOIN',
+  'LEFT',
+  'RIGHT',
+  'INNER',
+  'OUTER',
+  'FULL',
+  'CROSS',
+  'ON',
+  'GROUP',
+  'BY',
+  'ORDER',
+  'HAVING',
+  'LIMIT',
+  'OFFSET',
+  'WITH',
+  'AS',
+  'AND',
+  'OR',
+  'NOT',
+  'IN',
+  'IS',
+  'NULL',
+  'CASE',
+  'WHEN',
+  'THEN',
+  'ELSE',
+  'END',
+  'DISTINCT',
+  'UNION',
+  'ALL',
+  'ASC',
+  'DESC',
+  'COUNT',
+  'SUM',
+  'AVG',
+  'MIN',
+  'MAX',
+  'COALESCE',
+  'ROUND',
+  'DATE_TRUNC',
+  'TO_CHAR',
+  'FILTER',
+  'OVER',
+  'PARTITION',
+  'CAST',
+  'BETWEEN',
+  'EXISTS',
+  'TRUE',
+  'FALSE',
+  'INTERVAL',
 ]);
 
 export function SqlCodeBlock({ sql }: { sql: string }) {
@@ -99,7 +147,10 @@ export function SqlInspectorCard({
             </Badge>
           )}
           {rowCount !== undefined && (
-            <Badge variant={truncated ? 'warning' : 'secondary'} className="font-mono text-[10px] py-0 tabular-nums">
+            <Badge
+              variant={truncated ? 'warning' : 'secondary'}
+              className="font-mono text-[10px] py-0 tabular-nums"
+            >
               {rowCount.toLocaleString('en-US')} row{rowCount === 1 ? '' : 's'}
               {truncated ? ' (capped)' : ''}
             </Badge>
@@ -107,7 +158,12 @@ export function SqlInspectorCard({
         </div>
         <div className="flex items-center gap-1" onClick={(e) => e.stopPropagation()}>
           {onOpenInEditor && (
-            <Button variant="ghost" size="xs" onClick={() => onOpenInEditor(sql)} className="h-6 px-2 text-[11px]">
+            <Button
+              variant="ghost"
+              size="xs"
+              onClick={() => onOpenInEditor(sql)}
+              className="h-6 px-2 text-[11px]"
+            >
               <Play className="h-2.5 w-2.5" />
               Edit SQL
             </Button>
@@ -123,7 +179,9 @@ export function SqlInspectorCard({
         <div className="border-t border-border bg-card px-3.5 py-3 space-y-2.5">
           <SqlCodeBlock sql={sql} />
           {tables && tables.length > 0 && (
-            <div className={cn('flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60')}>
+            <div
+              className={cn('flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60')}
+            >
               <Database className="h-3 w-3 text-muted-foreground" />
               {tables.map((t) => (
                 <span

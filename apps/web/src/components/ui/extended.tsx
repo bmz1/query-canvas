@@ -31,7 +31,7 @@ const AccordionTrigger = React.forwardRef<
       ref={ref}
       className={cn(
         'flex flex-1 items-center justify-between py-3 px-4 text-left text-[13px] font-medium transition-all hover:bg-accent/40 cursor-pointer [&[data-state=open]>svg]:rotate-180',
-        className
+        className,
       )}
       {...props}
     >
@@ -63,7 +63,10 @@ const Slider = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <SliderPrimitive.Root
     ref={ref}
-    className={cn('relative flex w-full touch-none select-none items-center cursor-pointer', className)}
+    className={cn(
+      'relative flex w-full touch-none select-none items-center cursor-pointer',
+      className,
+    )}
     {...props}
   >
     <SliderPrimitive.Track className="relative h-1.5 w-full grow overflow-hidden rounded-full bg-muted">
@@ -101,7 +104,7 @@ const Checkbox = React.forwardRef<
     ref={ref}
     className={cn(
       'peer h-4 w-4 shrink-0 rounded border border-input bg-background ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:bg-foreground data-[state=checked]:text-background data-[state=checked]:border-foreground cursor-pointer',
-      className
+      className,
     )}
     {...props}
   >
@@ -129,7 +132,7 @@ const RadioGroupItem = React.forwardRef<
     ref={ref}
     className={cn(
       'aspect-square h-4 w-4 rounded-full border border-input text-foreground ring-offset-background focus:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[state=checked]:border-foreground cursor-pointer',
-      className
+      className,
     )}
     {...props}
   >

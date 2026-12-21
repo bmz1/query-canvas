@@ -31,9 +31,12 @@ interface A2uiDataTableProps {
 
 function getBadgeTone(val: string) {
   const lower = val.toLowerCase();
-  if (['paid', 'active', 'success', 'completed', 'owner'].includes(lower)) return 'success' as const;
-  if (['pending', 'trialing', 'past_due', 'warning', 'admin'].includes(lower)) return 'warning' as const;
-  if (['failed', 'refunded', 'canceled', 'error', 'destructive'].includes(lower)) return 'destructive' as const;
+  if (['paid', 'active', 'success', 'completed', 'owner'].includes(lower))
+    return 'success' as const;
+  if (['pending', 'trialing', 'past_due', 'warning', 'admin'].includes(lower))
+    return 'warning' as const;
+  if (['failed', 'refunded', 'canceled', 'error', 'destructive'].includes(lower))
+    return 'destructive' as const;
   if (['enterprise', 'na', 'emea'].includes(lower)) return 'info' as const;
   return 'secondary' as const;
 }
@@ -70,7 +73,7 @@ export const A2uiDataTable = memo(function A2uiDataTable({
             onClick={() => column.toggleSorting(column.getIsSorted() === 'asc')}
             className={cn(
               'inline-flex items-center gap-1 text-[11px] font-medium uppercase tracking-wide text-muted-foreground hover:text-foreground transition-colors cursor-pointer whitespace-nowrap',
-              isRight && 'ml-auto'
+              isRight && 'ml-auto',
             )}
           >
             {col.label}
@@ -91,7 +94,7 @@ export const A2uiDataTable = memo(function A2uiDataTable({
               className={cn(
                 'block truncate max-w-[260px]',
                 isRight && 'text-right font-mono tabular-nums',
-                col.format === 'mono' && 'font-mono text-xs text-muted-foreground'
+                col.format === 'mono' && 'font-mono text-xs text-muted-foreground',
               )}
               title={String(val)}
             >
@@ -116,7 +119,10 @@ export const A2uiDataTable = memo(function A2uiDataTable({
     initialState: { pagination: { pageSize } },
   });
 
-  const safeFileBase = (title || 'query-results').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40);
+  const safeFileBase = (title || 'query-results')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .slice(0, 40);
 
   return (
     <Card className="overflow-hidden">
@@ -169,7 +175,9 @@ export const A2uiDataTable = memo(function A2uiDataTable({
                 <tr key={hg.id} className="border-b border-border">
                   {hg.headers.map((header) => (
                     <th key={header.id} className="px-3.5 py-2.5 text-left font-medium">
-                      {header.isPlaceholder ? null : flexRender(header.column.columnDef.header, header.getContext())}
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(header.column.columnDef.header, header.getContext())}
                     </th>
                   ))}
                 </tr>
@@ -178,7 +186,10 @@ export const A2uiDataTable = memo(function A2uiDataTable({
             <tbody>
               {table.getRowModel().rows.length === 0 ? (
                 <tr>
-                  <td colSpan={columns.length} className="px-4 py-8 text-center text-muted-foreground">
+                  <td
+                    colSpan={columns.length}
+                    className="px-4 py-8 text-center text-muted-foreground"
+                  >
                     No rows match your filter.
                   </td>
                 </tr>
@@ -186,10 +197,12 @@ export const A2uiDataTable = memo(function A2uiDataTable({
                 table.getRowModel().rows.map((row) => (
                   <tr
                     key={row.id}
-                    onClick={() => rowClickAction && onAction?.(rowClickAction, { row: row.original })}
+                    onClick={() =>
+                      rowClickAction && onAction?.(rowClickAction, { row: row.original })
+                    }
                     className={cn(
                       'border-b border-border/60 last:border-b-0 transition-colors hover:bg-muted/40',
-                      rowClickAction && 'cursor-pointer'
+                      rowClickAction && 'cursor-pointer',
                     )}
                   >
                     {row.getVisibleCells().map((cell) => (

@@ -38,7 +38,7 @@ export function resolvePointer(root: Record<string, unknown>, pointer: string): 
 export function setPointer(
   root: Record<string, unknown>,
   pointer: string,
-  value: unknown
+  value: unknown,
 ): Record<string, unknown> {
   if (!pointer || pointer === '/') {
     if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
@@ -65,7 +65,7 @@ export function setPointer(
 
 export function resolveDynamic<T>(
   value: T | PathRef | undefined,
-  dataModel: Record<string, unknown>
+  dataModel: Record<string, unknown>,
 ): T | undefined {
   if (value === undefined) return undefined;
   if (isPathRef(value)) {
@@ -78,7 +78,7 @@ export function resolveDynamic<T>(
 export function formatValue(
   value: unknown,
   format: ValueFormat = 'text',
-  currency = 'USD'
+  currency = 'USD',
 ): string {
   if (value === null || value === undefined || value === '') return '—';
 
@@ -93,9 +93,11 @@ export function formatValue(
     if (format === 'date') {
       // Preserve YYYY-MM month strings nicely
       if (/^\d{4}-\d{2}$/.test(raw)) {
-        return new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' }).format(
-          new Date(`${raw}-01T00:00:00Z`)
-        );
+        return new Intl.DateTimeFormat('en-US', {
+          month: 'short',
+          year: 'numeric',
+          timeZone: 'UTC',
+        }).format(new Date(`${raw}-01T00:00:00Z`));
       }
       return new Intl.DateTimeFormat('en-US', {
         month: 'short',
@@ -174,7 +176,7 @@ export interface SurfaceValidationResult {
 /** Validate referential integrity of a flat A2UI component graph. */
 export function validateSurfaceGraph(
   components: A2uiComponent[],
-  rootId = 'root'
+  rootId = 'root',
 ): SurfaceValidationResult {
   const errors: string[] = [];
   const byId = new Map<string, A2uiComponent>();
@@ -224,7 +226,7 @@ export function validateSurfaceGraph(
 /** Merge an incoming updateComponents payload onto an existing surface list by ID. */
 export function mergeComponents(
   existing: A2uiComponent[],
-  updates: A2uiComponent[]
+  updates: A2uiComponent[],
 ): A2uiComponent[] {
   const next = [...existing];
   const indexById = new Map<string, number>();

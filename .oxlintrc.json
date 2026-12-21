@@ -1,0 +1,24 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "ignorePatterns": ["**/dist/**", "**/node_modules/**", "**/*.d.ts"],
+  "plugins": ["typescript", "react", "import"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn"
+  },
+  "rules": {
+    "no-nested-ternary": "error",
+    "react/react-in-jsx-scope": "off",
+    "react/incompatible-library": "off",
+    "react/set-state-in-effect": "off",
+    "react/refs": "off"
+  },
+  "overrides": [
+    {
+      "files": ["**/*.tsx"],
+      "rules": {
+        "no-nested-ternary": "off"
+      }
+    }
+  ]
+}

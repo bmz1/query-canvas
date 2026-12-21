@@ -4,7 +4,7 @@ import { createOpenRouterText } from '@tanstack/ai-openrouter';
 import { getSetting } from '../db.js';
 import { env } from '../env.js';
 import { decryptSecret } from '../vault.js';
-import type { LlmProviderId, StoredProviderSettings } from './types.js';
+import type { DecisionProviderSelection, LlmProviderId, StoredProviderSettings } from './types.js';
 
 export async function resolveProviderKeys(): Promise<{
   geminiKey: string;
@@ -12,6 +12,9 @@ export async function resolveProviderKeys(): Promise<{
   defaultProvider: LlmProviderId;
   defaultGeminiModel: string;
   defaultOpenRouterModel: string;
+  decisionProvider: DecisionProviderSelection;
+  decisionGeminiModel: string;
+  decisionOpenRouterModel: string;
 }> {
   const stored = (await getSetting<StoredProviderSettings>('llm_providers')) ?? {};
   let geminiKey = env.geminiApiKey;
@@ -38,6 +41,9 @@ export async function resolveProviderKeys(): Promise<{
     defaultProvider: stored.defaultProvider ?? env.defaultProvider,
     defaultGeminiModel: stored.defaultGeminiModel ?? env.defaultGeminiModel,
     defaultOpenRouterModel: stored.defaultOpenRouterModel ?? env.defaultOpenRouterModel,
+    decisionProvider: stored.decisionProvider ?? env.decisionProvider,
+    decisionGeminiModel: stored.decisionGeminiModel ?? env.decisionGeminiModel,
+    decisionOpenRouterModel: stored.decisionOpenRouterModel ?? env.decisionOpenRouterModel,
   };
 }
 
@@ -45,7 +51,10 @@ export async function resolveProviderKeys(): Promise<{
  * Create a TanStack AI text adapter for the selected provider & model.
  * Uses `@tanstack/ai-gemini` or `@tanstack/ai-openrouter` with locally stored encrypted keys.
  */
-export async function createTextAdapter(provider: LlmProviderId, model?: string): Promise<{
+export async function createTextAdapter(
+  provider: LlmProviderId,
+  model?: string,
+): Promise<{
   adapter: AnyTextAdapter;
   resolvedModel: string;
 }> {
@@ -54,21 +63,21 @@ export async function createTextAdapter(provider: LlmProviderId, model?: string)
   if (provider === 'gemini') {
     if (!keys.geminiKey) {
       throw new Error(
-        'Gemini API key is not configured. Open Settings -> AI Providers to add your Google AI Studio key, or switch to OpenRouter.'
+        'Gemini API key is not configured. Open Settings -> AI Providers to add your Google AI Studio key, or switch to OpenRouter.',
       );
     }
     const resolvedModel = model?.trim() || keys.defaultGeminiModel;
     // Allow custom Gemini model IDs while preserving full adapter typing
     const adapter = createGeminiChat(
       resolvedModel as Parameters<typeof createGeminiChat>[0],
-      keys.geminiKey
+      keys.geminiKey,
     );
     return { adapter, resolvedModel };
   }
 
   if (!keys.openRouterKey) {
     throw new Error(
-      'OpenRouter API key is not configured. Open Settings -> AI Providers to add your OpenRouter key, or switch to Gemini.'
+      'OpenRouter API key is not configured. Open Settings -> AI Providers to add your OpenRouter key, or switch to Gemini.',
     );
   }
   const resolvedModel = model?.trim() || keys.defaultOpenRouterModel;
@@ -78,7 +87,7 @@ export async function createTextAdapter(provider: LlmProviderId, model?: string)
     {
       httpReferer: env.corsOrigin,
       appTitle: 'QueryCanvas (Chat with DB)',
-    }
+    },
   );
   return { adapter, resolvedModel };
 }

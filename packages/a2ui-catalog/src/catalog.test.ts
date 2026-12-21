@@ -83,8 +83,22 @@ describe('buildDeterministicSurface', () => {
       truncated: true,
       tables: ['daily_revenue_metrics'],
       columns: [
-        { name: 'metric_date', semanticType: 'date', format: 'date', nullCount: 0, distinctCount: 28 },
-        { name: 'gross_revenue_usd', semanticType: 'number', format: 'currency', nullCount: 0, distinctCount: 1, sum: 100000, avg: 100 },
+        {
+          name: 'metric_date',
+          semanticType: 'date',
+          format: 'date',
+          nullCount: 0,
+          distinctCount: 28,
+        },
+        {
+          name: 'gross_revenue_usd',
+          semanticType: 'number',
+          format: 'currency',
+          nullCount: 0,
+          distinctCount: 1,
+          sum: 100000,
+          avg: 100,
+        },
       ],
       rows,
       chartHint: 'line',
@@ -96,9 +110,21 @@ describe('buildDeterministicSurface', () => {
     if (chart && chart.component === 'Chart') {
       assert.equal(chart.dataPath, '/query/chartRows');
     }
-    assert.equal(result.components.some((c) => c.component === 'DataTable'), false, 'Expected no DataTable in chart_only mode');
-    assert.equal(result.components.some((c) => c.component === 'KpiGrid'), false, 'Expected no KpiGrid in chart_only mode');
-    assert.equal(result.components.some((c) => c.component === 'SqlInspector'), false, 'Expected no SqlInspector in chart_only mode');
+    assert.equal(
+      result.components.some((c) => c.component === 'DataTable'),
+      false,
+      'Expected no DataTable in chart_only mode',
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'KpiGrid'),
+      false,
+      'Expected no KpiGrid in chart_only mode',
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'SqlInspector'),
+      false,
+      'Expected no SqlInspector in chart_only mode',
+    );
     const chartRows = (result.dataModel.query as { chartRows: unknown[] }).chartRows;
     assert.equal(chartRows.length, 28);
     assert.equal(validateSurfaceGraph(result.components, 'root').ok, true);
@@ -115,7 +141,15 @@ describe('buildDeterministicSurface', () => {
       tables: ['monthly_org_revenue'],
       columns: [
         { name: 'month', semanticType: 'date', format: 'date', nullCount: 0, distinctCount: 2 },
-        { name: 'revenue_usd', semanticType: 'number', format: 'currency', nullCount: 0, distinctCount: 2, sum: 5000, avg: 2500 },
+        {
+          name: 'revenue_usd',
+          semanticType: 'number',
+          format: 'currency',
+          nullCount: 0,
+          distinctCount: 2,
+          sum: 5000,
+          avg: 2500,
+        },
       ],
       rows: [
         { month: '2026-11-01', revenue_usd: 2000 },
@@ -123,10 +157,22 @@ describe('buildDeterministicSurface', () => {
       ],
       includeBlocks: ['kpi', 'chart'],
     });
-    assert.equal(result.components.some((c) => c.component === 'KpiGrid'), true);
-    assert.equal(result.components.some((c) => c.component === 'Chart'), true);
-    assert.equal(result.components.some((c) => c.component === 'DataTable'), false);
-    assert.equal(result.components.some((c) => c.component === 'SqlInspector'), false);
+    assert.equal(
+      result.components.some((c) => c.component === 'KpiGrid'),
+      true,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'Chart'),
+      true,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'DataTable'),
+      false,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'SqlInspector'),
+      false,
+    );
     assert.equal(validateSurfaceGraph(result.components, 'root').ok, true);
   });
 
@@ -140,18 +186,44 @@ describe('buildDeterministicSurface', () => {
       truncated: false,
       tables: ['daily_revenue_metrics'],
       columns: [
-        { name: 'metric_date', semanticType: 'date', format: 'date', nullCount: 0, distinctCount: 2 },
-        { name: 'revenue_usd', semanticType: 'number', format: 'currency', nullCount: 0, distinctCount: 2, sum: 5000, avg: 2500 },
+        {
+          name: 'metric_date',
+          semanticType: 'date',
+          format: 'date',
+          nullCount: 0,
+          distinctCount: 2,
+        },
+        {
+          name: 'revenue_usd',
+          semanticType: 'number',
+          format: 'currency',
+          nullCount: 0,
+          distinctCount: 2,
+          sum: 5000,
+          avg: 2500,
+        },
       ],
       rows: [
         { metric_date: '2026-11-01', revenue_usd: 2000 },
         { metric_date: '2026-11-02', revenue_usd: 3000 },
       ],
     });
-    assert.equal(result.components.some((c) => c.component === 'Chart'), true);
-    assert.equal(result.components.some((c) => c.component === 'KpiGrid'), false);
-    assert.equal(result.components.some((c) => c.component === 'SqlInspector'), false);
-    assert.equal(result.components.some((c) => c.component === 'DataTable'), false);
+    assert.equal(
+      result.components.some((c) => c.component === 'Chart'),
+      true,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'KpiGrid'),
+      false,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'SqlInspector'),
+      false,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'DataTable'),
+      false,
+    );
   });
 
   it('emits Accordion, CardGrid, Progress, and Slider shadcn components', () => {
@@ -165,7 +237,15 @@ describe('buildDeterministicSurface', () => {
       tables: ['regional_rev'],
       columns: [
         { name: 'region', semanticType: 'string', format: 'text', nullCount: 0, distinctCount: 2 },
-        { name: 'revenue_usd', semanticType: 'number', format: 'currency', nullCount: 0, distinctCount: 2, sum: 3000, avg: 1500 },
+        {
+          name: 'revenue_usd',
+          semanticType: 'number',
+          format: 'currency',
+          nullCount: 0,
+          distinctCount: 2,
+          sum: 3000,
+          avg: 1500,
+        },
       ],
       rows: [
         { region: 'EMEA', revenue_usd: 2000 },
@@ -173,10 +253,22 @@ describe('buildDeterministicSurface', () => {
       ],
       includeBlocks: ['slider', 'cards', 'accordion', 'progress'],
     });
-    assert.equal(result.components.some((c) => c.component === 'Slider'), true);
-    assert.equal(result.components.some((c) => c.component === 'CardGrid'), true);
-    assert.equal(result.components.some((c) => c.component === 'Accordion'), true);
-    assert.equal(result.components.some((c) => c.component === 'Progress'), true);
+    assert.equal(
+      result.components.some((c) => c.component === 'Slider'),
+      true,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'CardGrid'),
+      true,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'Accordion'),
+      true,
+    );
+    assert.equal(
+      result.components.some((c) => c.component === 'Progress'),
+      true,
+    );
     assert.equal(validateSurfaceGraph(result.components, 'root').ok, true);
   });
 
@@ -192,7 +284,15 @@ describe('buildDeterministicSurface', () => {
       columns: [
         { name: 'month', semanticType: 'date', format: 'date', nullCount: 0, distinctCount: 2 },
         { name: 'region', semanticType: 'string', format: 'badge', nullCount: 0, distinctCount: 2 },
-        { name: 'revenue_usd', semanticType: 'number', format: 'currency', nullCount: 0, distinctCount: 4, sum: 9000, avg: 2250 },
+        {
+          name: 'revenue_usd',
+          semanticType: 'number',
+          format: 'currency',
+          nullCount: 0,
+          distinctCount: 4,
+          sum: 9000,
+          avg: 2250,
+        },
       ],
       rows: [
         { month: '2026-10-01', region: 'EMEA', revenue_usd: 3000 },
@@ -210,18 +310,17 @@ describe('buildDeterministicSurface', () => {
     assert.equal(chart.series.length, 2);
     assert.deepEqual(
       chart.series.map((s) => s.label),
-      ['EMEA', 'NA']
+      ['EMEA', 'NA'],
     );
-    const chartRows = (result.dataModel.query as { chartRows: Array<Record<string, unknown>> }).chartRows;
+    const chartRows = (result.dataModel.query as { chartRows: Array<Record<string, unknown>> })
+      .chartRows;
     assert.equal(chartRows.length, 2);
     assert.equal(chartRows[0]!.EMEA, 3000);
     assert.equal(chartRows[0]!.NA, 1500);
     assert.doesNotThrow(() => A2uiComponentSchema.parse(chart));
+    assert.doesNotThrow(() => A2uiComponentSchema.parse({ ...chart, chartType: 'stacked_area' }));
     assert.doesNotThrow(() =>
-      A2uiComponentSchema.parse({ ...chart, chartType: 'stacked_area' })
-    );
-    assert.doesNotThrow(() =>
-      A2uiComponentSchema.parse({ ...chart, chartType: 'stacked_horizontal_bar' })
+      A2uiComponentSchema.parse({ ...chart, chartType: 'stacked_horizontal_bar' }),
     );
     assert.equal(validateSurfaceGraph(result.components, 'root').ok, true);
   });

@@ -35,7 +35,10 @@ function toSslOption(sslMode: PostgresConnectionConfig['sslMode']) {
   return { rejectUnauthorized: false };
 }
 
-function buildPoolConfig(cfg: PostgresConnectionConfig, connectionTimeoutMillis = 7000): pg.PoolConfig {
+function buildPoolConfig(
+  cfg: PostgresConnectionConfig,
+  connectionTimeoutMillis = 7000,
+): pg.PoolConfig {
   return {
     host: cfg.host,
     port: cfg.port,
@@ -49,7 +52,9 @@ function buildPoolConfig(cfg: PostgresConnectionConfig, connectionTimeoutMillis 
   };
 }
 
-export async function testPostgresConnection(cfg: PostgresConnectionConfig): Promise<ConnectionTestResult> {
+export async function testPostgresConnection(
+  cfg: PostgresConnectionConfig,
+): Promise<ConnectionTestResult> {
   const pool = new Pool(buildPoolConfig(cfg, 5000));
   const started = performance.now();
   try {
@@ -101,7 +106,7 @@ export class ConnectionPoolManager {
   async discover(
     connectionId: string,
     cfg: PostgresConnectionConfig,
-    options?: { profileSamples?: boolean }
+    options?: { profileSamples?: boolean },
   ): Promise<{ schema: DiscoveredSchema; audit: PrivilegeAudit }> {
     const pool = this.getPool(connectionId, cfg);
     const client = await pool.connect();
@@ -123,7 +128,7 @@ export class ConnectionPoolManager {
     connectionId: string,
     cfg: PostgresConnectionConfig,
     rawSql: string,
-    options: { maxRows?: number; timeoutMs?: number } = {}
+    options: { maxRows?: number; timeoutMs?: number } = {},
   ): Promise<QueryExecutionResult> {
     const maxRows = options.maxRows ?? 1000;
     const timeoutMs = options.timeoutMs ?? 10_000;
@@ -137,7 +142,9 @@ export class ConnectionPoolManager {
     const started = performance.now();
     try {
       await client.query('BEGIN READ ONLY');
-      await client.query(`SET LOCAL statement_timeout = '${Math.max(500, Math.min(timeoutMs, 60_000))}'`);
+      await client.query(
+        `SET LOCAL statement_timeout = '${Math.max(500, Math.min(timeoutMs, 60_000))}'`,
+      );
       await client.query(`SET LOCAL lock_timeout = '3000'`);
       const res = await client.query(check.sanitizedSql);
       const executionMs = Math.max(1, Math.round(performance.now() - started));
@@ -169,10 +176,13 @@ export class ConnectionPoolManager {
     cfg: PostgresConnectionConfig,
     schemaName: string,
     tableName: string,
-    limit = 20
+    limit = 20,
   ): Promise<QueryExecutionResult> {
     const safeLimit = Math.max(1, Math.min(limit, 100));
     const sql = `SELECT * FROM ${quoteIdent(schemaName)}.${quoteIdent(tableName)} LIMIT ${safeLimit}`;
-    return this.executeReadOnlyQuery(connectionId, cfg, sql, { maxRows: safeLimit, timeoutMs: 5000 });
+    return this.executeReadOnlyQuery(connectionId, cfg, sql, {
+      maxRows: safeLimit,
+      timeoutMs: 5000,
+    });
   }
 }

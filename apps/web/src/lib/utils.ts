@@ -5,9 +5,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
-export function exportRowsToCsv(filename: string, columns: Array<{ key: string; label: string }>, rows: Record<string, unknown>[]) {
+export function exportRowsToCsv(
+  filename: string,
+  columns: Array<{ key: string; label: string }>,
+  rows: Record<string, unknown>[],
+) {
   const escape = (val: unknown) => {
-    const str = val === null || val === undefined ? '' : typeof val === 'object' ? JSON.stringify(val) : String(val);
+    let str = '';
+    if (val !== null && val !== undefined) {
+      str = typeof val === 'object' ? JSON.stringify(val) : String(val);
+    }
     if (/[",\n\r]/.test(str)) {
       return `"${str.replace(/"/g, '""')}"`;
     }

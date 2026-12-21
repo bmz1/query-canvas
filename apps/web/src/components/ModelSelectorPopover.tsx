@@ -86,7 +86,7 @@ export function ModelSelectorPopover({
         <span
           className={cn(
             'h-1.5 w-1.5 rounded-full shrink-0',
-            hasActiveKey ? 'bg-emerald-500' : 'bg-amber-500'
+            hasActiveKey ? 'bg-emerald-500' : 'bg-amber-500',
           )}
         />
         <span className="truncate max-w-[170px]">{activeLabel}</span>
@@ -99,7 +99,9 @@ export function ModelSelectorPopover({
           <div
             className={cn(
               'absolute left-0 w-[340px] sm:w-[370px] rounded-xl border border-border bg-popover shadow-2xl z-40 overflow-hidden flex flex-col',
-              position === 'center' ? 'top-full mt-2 max-h-[290px]' : 'bottom-full mb-2 max-h-[380px]'
+              position === 'center'
+                ? 'top-full mt-2 max-h-[290px]'
+                : 'bottom-full mb-2 max-h-[380px]',
             )}
           >
             {/* Search & filters */}
@@ -139,7 +141,7 @@ export function ModelSelectorPopover({
                         'px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer capitalize inline-flex items-center gap-1',
                         filter === f
                           ? 'bg-accent text-foreground'
-                          : 'text-muted-foreground hover:text-foreground hover:bg-accent/50'
+                          : 'text-muted-foreground hover:text-foreground hover:bg-accent/50',
                       )}
                     >
                       {f === 'tools' && <Wrench className="h-2.5 w-2.5" />}
@@ -179,12 +181,16 @@ export function ModelSelectorPopover({
                         }}
                         className={cn(
                           'w-full text-left rounded-lg px-2 py-1.5 transition-colors cursor-pointer flex items-center justify-between gap-2',
-                          selected ? 'bg-accent' : 'hover:bg-accent/60'
+                          selected ? 'bg-accent' : 'hover:bg-accent/60',
                         )}
                       >
                         <div className="min-w-0">
-                          <div className="text-xs font-medium text-foreground truncate">{opt.label}</div>
-                          <div className="text-[10.5px] font-mono text-muted-foreground truncate">{opt.id}</div>
+                          <div className="text-xs font-medium text-foreground truncate">
+                            {opt.label}
+                          </div>
+                          <div className="text-[10.5px] font-mono text-muted-foreground truncate">
+                            {opt.id}
+                          </div>
                         </div>
                         {selected && <Check className="h-3.5 w-3.5 text-foreground shrink-0" />}
                       </button>
@@ -200,7 +206,9 @@ export function ModelSelectorPopover({
                 </div>
                 {filtered.openrouter.length === 0 ? (
                   <div className="px-2 py-4 text-center text-[11.5px] text-muted-foreground">
-                    {loadingOpenRouter ? 'Loading models from OpenRouter…' : 'No models match your filter.'}
+                    {loadingOpenRouter
+                      ? 'Loading models from OpenRouter…'
+                      : 'No models match your filter.'}
                   </div>
                 ) : (
                   filtered.openrouter.map((opt) => {
@@ -216,14 +224,17 @@ export function ModelSelectorPopover({
                         }}
                         className={cn(
                           'w-full text-left rounded-lg px-2 py-1.5 transition-colors cursor-pointer flex items-center justify-between gap-2',
-                          selected ? 'bg-accent' : 'hover:bg-accent/60'
+                          selected ? 'bg-accent' : 'hover:bg-accent/60',
                         )}
                       >
                         <div className="min-w-0 flex-1">
                           <div className="text-xs font-medium text-foreground flex items-center gap-1.5 min-w-0">
                             <span className="truncate">{opt.label}</span>
                             {opt.isFree && (
-                              <Badge variant="success" className="text-[9.5px] py-0 px-1.5 shrink-0">
+                              <Badge
+                                variant="success"
+                                className="text-[9.5px] py-0 px-1.5 shrink-0"
+                              >
                                 Free
                               </Badge>
                             )}
@@ -232,7 +243,9 @@ export function ModelSelectorPopover({
                             <span className="font-mono truncate">{opt.id}</span>
                             {ctx && <span className="shrink-0 opacity-75">· {ctx}</span>}
                             {!opt.isFree && opt.promptPricePer1M !== undefined && (
-                              <span className="shrink-0 font-mono opacity-75">· ${opt.promptPricePer1M}/1M</span>
+                              <span className="shrink-0 font-mono opacity-75">
+                                · ${opt.promptPricePer1M}/1M
+                              </span>
                             )}
                           </div>
                         </div>

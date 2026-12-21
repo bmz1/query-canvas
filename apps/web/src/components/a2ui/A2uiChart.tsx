@@ -19,32 +19,21 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { formatValue, type A2uiActionSpec, type ChartSeries, type ValueFormat } from '@chat-with-db/a2ui-catalog';
+import {
+  formatValue,
+  type A2uiActionSpec,
+  type ChartSeries,
+  type ValueFormat,
+} from '@chat-with-db/a2ui-catalog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-
-const CHART_COLORS = [
-  'var(--chart-1)',
-  'var(--chart-2)',
-  'var(--chart-3)',
-  'var(--chart-4)',
-  'var(--chart-5)',
-  '#ec4899',
-  '#14b8a6',
-  '#f97316',
-];
-
-const PIE_COLORS = [
-  'var(--chart-2)',
-  'var(--chart-3)',
-  'var(--chart-4)',
-  'var(--chart-5)',
-  'var(--chart-1)',
-  '#ec4899',
-  '#14b8a6',
-  '#f97316',
-  '#8b5cf6',
-  '#84cc16',
-];
+import {
+  CHART_COLORS,
+  CustomTooltip,
+  PIE_COLORS,
+  PieCustomTooltip,
+  formatChartAxisX,
+  formatChartAxisY,
+} from './chart-tooltips';
 
 interface A2uiChartProps {
   chartType:
@@ -73,108 +62,6 @@ interface A2uiChartProps {
   clickAction?: A2uiActionSpec;
 }
 
-function PieCustomTooltip({
-  active,
-  payload,
-  total,
-  xFormat,
-  yFormat,
-}: {
-  active?: boolean;
-  payload?: Array<{ name?: unknown; value?: unknown; payload?: { fill?: string } }>;
-  total: number;
-  xFormat?: ValueFormat;
-  yFormat?: ValueFormat;
-}) {
-  if (!active || !payload || payload.length === 0) return null;
-  const entry = payload[0]!;
-  const nameText =
-    entry.name !== undefined && entry.name !== null ? formatValue(entry.name, xFormat ?? 'text') : '';
-  const numVal = Number(entry.value);
-  const pct = total > 0 && Number.isFinite(numVal) ? (numVal / total) * 100 : null;
-
-  return (
-    <div className="rounded-xl border border-border bg-popover/95 px-3 py-2.5 shadow-lg backdrop-blur-md text-xs space-y-1">
-      <div className="flex items-center gap-1.5 font-medium text-foreground">
-        <span
-          className="inline-block h-2 w-2 rounded-full shrink-0"
-          style={{ backgroundColor: entry.payload?.fill || PIE_COLORS[0] }}
-        />
-        <span>{nameText}</span>
-      </div>
-      <div className="flex items-center justify-between gap-4 pl-3.5">
-        <span className="font-mono font-medium tabular-nums text-foreground">
-          {formatValue(entry.value, yFormat ?? 'number')}
-        </span>
-        {pct !== null && (
-          <span className="font-mono tabular-nums text-muted-foreground">{pct.toFixed(1)}%</span>
-        )}
-      </div>
-    </div>
-  );
-}
-
-function CustomTooltip({
-  active,
-  payload,
-  label,
-  series,
-  xFormat,
-  yFormat,
-  showTotal = false,
-}: {
-  active?: boolean;
-  payload?: Array<{ name?: string; value?: unknown; dataKey?: string; color?: string }>;
-  label?: unknown;
-  series: ChartSeries[];
-  xFormat?: ValueFormat;
-  yFormat?: ValueFormat;
-  showTotal?: boolean;
-}) {
-  if (!active || !payload || payload.length === 0) return null;
-  const labelText = label !== undefined && label !== null ? formatValue(label, xFormat ?? 'text') : '';
-  const total =
-    showTotal && payload.length > 1
-      ? payload.reduce((acc, entry) => {
-          const n = Number(entry.value);
-          return Number.isFinite(n) ? acc + n : acc;
-        }, 0)
-      : null;
-  const totalFmt = series[0]?.format ?? yFormat ?? 'number';
-
-  return (
-    <div className="rounded-xl border border-border bg-popover/95 px-3 py-2.5 shadow-lg backdrop-blur-md text-xs">
-      {labelText && <div className="mb-1.5 font-medium text-foreground">{labelText}</div>}
-      <div className="space-y-1">
-        {payload.map((entry, idx) => {
-          const s = series.find((item) => item.key === entry.dataKey);
-          const fmt = s?.format ?? yFormat ?? 'number';
-          return (
-            <div key={String(entry.dataKey ?? idx)} className="flex items-center justify-between gap-4">
-              <div className="flex items-center gap-1.5 text-muted-foreground">
-                <span
-                  className="inline-block h-2 w-2 rounded-full shrink-0"
-                  style={{ backgroundColor: entry.color || CHART_COLORS[idx % CHART_COLORS.length] }}
-                />
-                <span>{s?.label ?? entry.name}</span>
-              </div>
-              <span className="font-mono font-medium tabular-nums text-foreground">
-                {formatValue(entry.value, fmt)}
-              </span>
-            </div>
-          );
-        })}
-      </div>
-      {total !== null && (
-        <div className="mt-1.5 pt-1.5 border-t border-border flex items-center justify-between gap-4 font-medium text-foreground">
-          <span className="text-muted-foreground">Total</span>
-          <span className="font-mono tabular-nums">{formatValue(total, totalFmt)}</span>
-        </div>
-      )}
-    </div>
-  );
-}
-
 export const A2uiChart = memo(function A2uiChart({
   chartType,
   title,
@@ -191,33 +78,23 @@ export const A2uiChart = memo(function A2uiChart({
   clickAction,
 }: A2uiChartProps) {
   const legendVisible = showLegend ?? series.length > 1;
-  const formatX = (v: unknown) => {
-    const formatted = formatValue(v, xFormat ?? 'text');
-    return formatted.length > 18 ? `${formatted.slice(0, 17)}…` : formatted;
-  };
-  const formatY = (v: unknown, fmt?: ValueFormat) => {
-    const activeFmt = fmt ?? yFormat;
-    if (activeFmt === 'currency' || activeFmt === 'currency_cents') {
-      const n = activeFmt === 'currency_cents' ? Number(v) / 100 : Number(v);
-      return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 }).format(n);
-    }
-    if (activeFmt === 'percent') return `${Number(v).toFixed(0)}%`;
-    return new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(Number(v));
-  };
+  const formatX = (v: unknown) => formatChartAxisX(v, xFormat);
+  const formatY = (v: unknown, fmt?: ValueFormat) => formatChartAxisY(v, fmt, yFormat);
 
-  // Automatically enable a right-hand Y-axis when series magnitudes diverge (>8x),
-  // e.g. Revenue ($45,000) alongside Order Count (97).
+  // Automatically enable a right-hand Y-axis when series magnitudes diverge (>8x)
   const seriesMaxes = series.map((s) =>
     rows.reduce((max, r) => {
       const n = Math.abs(Number(r[s.key]));
       return Number.isFinite(n) && n > max ? n : max;
-    }, 0)
+    }, 0),
   );
   const useDualAxis =
     (chartType === 'line' || chartType === 'area' || chartType === 'composed') &&
     series.length >= 2 &&
     seriesMaxes[0]! > 0 &&
-    seriesMaxes.slice(1).some((m) => m > 0 && (seriesMaxes[0]! / m >= 8 || m / seriesMaxes[0]! >= 8));
+    seriesMaxes
+      .slice(1)
+      .some((m) => m > 0 && (seriesMaxes[0]! / m >= 8 || m / seriesMaxes[0]! >= 8));
 
   const getAxisId = (s: ChartSeries, idx: number): 'left' | 'right' => {
     if (s.yAxis) return s.yAxis;
@@ -229,7 +106,8 @@ export const A2uiChart = memo(function A2uiChart({
 
   const handleClick = (data: unknown) => {
     if (!onAction || !clickAction) return;
-    const record = (data as { payload?: Record<string, unknown> })?.payload ?? (data as Record<string, unknown>);
+    const record =
+      (data as { payload?: Record<string, unknown> })?.payload ?? (data as Record<string, unknown>);
     const val = record?.[xKey];
     if (val === undefined) return;
     onAction(clickAction, { dimension: xKey, value: val });
@@ -261,7 +139,12 @@ export const A2uiChart = memo(function A2uiChart({
         percent?: number;
       }) => {
         const pct = props.percent ?? 0;
-        if (pct < 0.06 || props.cx === undefined || props.cy === undefined || props.midAngle === undefined) {
+        if (
+          pct < 0.06 ||
+          props.cx === undefined ||
+          props.cy === undefined ||
+          props.midAngle === undefined
+        ) {
           return null;
         }
         const inner = props.innerRadius ?? 0;
@@ -334,8 +217,16 @@ export const A2uiChart = memo(function A2uiChart({
       const isStacked = chartType === 'stacked_horizontal_bar';
       return (
         <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 4 }}>
-          {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />}
-          <XAxis type="number" tickFormatter={(v) => formatY(v)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} />
+          {showGrid && (
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
+          )}
+          <XAxis
+            type="number"
+            tickFormatter={(v) => formatY(v)}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+          />
           <YAxis
             type="category"
             dataKey={xKey}
@@ -345,7 +236,17 @@ export const A2uiChart = memo(function A2uiChart({
             axisLine={false}
             tickLine={false}
           />
-          <Tooltip content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} showTotal={isStacked} />} cursor={{ fill: 'var(--muted)', opacity: 0.45 }} />
+          <Tooltip
+            content={
+              <CustomTooltip
+                series={series}
+                xFormat={xFormat}
+                yFormat={yFormat}
+                showTotal={isStacked}
+              />
+            }
+            cursor={{ fill: 'var(--muted)', opacity: 0.45 }}
+          />
           {legendVisible && <Legend wrapperStyle={{ fontSize: '12px' }} />}
           {series.map((s, idx) => (
             <Bar
@@ -367,13 +268,39 @@ export const A2uiChart = memo(function A2uiChart({
     if (chartType === 'line') {
       return (
         <LineChart data={rows} margin={{ top: 8, right: rightSeries ? 8 : 16, left: 0, bottom: 4 }}>
-          {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />}
-          <XAxis dataKey={xKey} tickFormatter={formatX} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} minTickGap={16} />
-          <YAxis yAxisId="left" tickFormatter={(v) => formatY(v, series[0]?.format)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} width={58} />
-          {rightSeries && (
-            <YAxis yAxisId="right" orientation="right" tickFormatter={(v) => formatY(v, rightSeries.format)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} width={44} />
+          {showGrid && (
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
           )}
-          <Tooltip content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} />} />
+          <XAxis
+            dataKey={xKey}
+            tickFormatter={formatX}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+            minTickGap={16}
+          />
+          <YAxis
+            yAxisId="left"
+            tickFormatter={(v) => formatY(v, series[0]?.format)}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+            width={58}
+          />
+          {rightSeries && (
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              tickFormatter={(v) => formatY(v, rightSeries.format)}
+              tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+              axisLine={false}
+              tickLine={false}
+              width={44}
+            />
+          )}
+          <Tooltip
+            content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} />}
+          />
           {legendVisible && <Legend wrapperStyle={{ fontSize: '12px' }} />}
           {series.map((s, idx) => {
             const color = s.color || CHART_COLORS[idx % CHART_COLORS.length];
@@ -387,7 +314,9 @@ export const A2uiChart = memo(function A2uiChart({
                 stroke={color}
                 strokeWidth={2.25}
                 isAnimationActive={false}
-                dot={rows.length <= 24 ? { r: 2.5, fill: color, stroke: color, strokeWidth: 0 } : false}
+                dot={
+                  rows.length <= 24 ? { r: 2.5, fill: color, stroke: color, strokeWidth: 0 } : false
+                }
                 activeDot={{ r: 5, fill: color, strokeWidth: 2, stroke: 'var(--card)' }}
               />
             );
@@ -400,7 +329,10 @@ export const A2uiChart = memo(function A2uiChart({
       const isStacked = chartType === 'stacked_area';
       const safeGradId = (key: string) => `grad-${key.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
       return (
-        <AreaChart data={rows} margin={{ top: 8, right: !isStacked && rightSeries ? 8 : 16, left: 0, bottom: 4 }}>
+        <AreaChart
+          data={rows}
+          margin={{ top: 8, right: !isStacked && rightSeries ? 8 : 16, left: 0, bottom: 4 }}
+        >
           <defs>
             {series.map((s, idx) => {
               const color = s.color || CHART_COLORS[idx % CHART_COLORS.length];
@@ -412,13 +344,46 @@ export const A2uiChart = memo(function A2uiChart({
               );
             })}
           </defs>
-          {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />}
-          <XAxis dataKey={xKey} tickFormatter={formatX} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} minTickGap={16} />
-          <YAxis yAxisId="left" tickFormatter={(v) => formatY(v, series[0]?.format)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} width={58} />
-          {!isStacked && rightSeries && (
-            <YAxis yAxisId="right" orientation="right" tickFormatter={(v) => formatY(v, rightSeries.format)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} width={44} />
+          {showGrid && (
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
           )}
-          <Tooltip content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} showTotal={isStacked} />} />
+          <XAxis
+            dataKey={xKey}
+            tickFormatter={formatX}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+            minTickGap={16}
+          />
+          <YAxis
+            yAxisId="left"
+            tickFormatter={(v) => formatY(v, series[0]?.format)}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+            width={58}
+          />
+          {!isStacked && rightSeries && (
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              tickFormatter={(v) => formatY(v, rightSeries.format)}
+              tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+              axisLine={false}
+              tickLine={false}
+              width={44}
+            />
+          )}
+          <Tooltip
+            content={
+              <CustomTooltip
+                series={series}
+                xFormat={xFormat}
+                yFormat={yFormat}
+                showTotal={isStacked}
+              />
+            }
+          />
           {legendVisible && <Legend wrapperStyle={{ fontSize: '12px' }} />}
           {series.map((s, idx) => {
             const color = s.color || CHART_COLORS[idx % CHART_COLORS.length];
@@ -446,9 +411,27 @@ export const A2uiChart = memo(function A2uiChart({
       return (
         <ScatterChart margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
           {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />}
-          <XAxis dataKey={xKey} name={xKey} tickFormatter={(v) => formatY(v)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} />
-          <YAxis dataKey={yMetric.key} name={yMetric.label} tickFormatter={(v) => formatY(v)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} width={58} />
-          <Tooltip content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} />} cursor={{ strokeDasharray: '3 3' }} />
+          <XAxis
+            dataKey={xKey}
+            name={xKey}
+            tickFormatter={(v) => formatY(v)}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            dataKey={yMetric.key}
+            name={yMetric.label}
+            tickFormatter={(v) => formatY(v)}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+            width={58}
+          />
+          <Tooltip
+            content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} />}
+            cursor={{ strokeDasharray: '3 3' }}
+          />
           <Scatter data={rows} fill={CHART_COLORS[0]} isAnimationActive={false} />
         </ScatterChart>
       );
@@ -457,37 +440,120 @@ export const A2uiChart = memo(function A2uiChart({
     if (chartType === 'composed') {
       return (
         <ComposedChart data={rows} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
-          {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />}
-          <XAxis dataKey={xKey} tickFormatter={formatX} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} />
-          <YAxis yAxisId="left" tickFormatter={(v) => formatY(v, series[0]?.format)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} width={58} />
-          {rightSeries && (
-            <YAxis yAxisId="right" orientation="right" tickFormatter={(v) => formatY(v, rightSeries.format)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} width={44} />
+          {showGrid && (
+            <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
           )}
-          <Tooltip content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} />} />
+          <XAxis
+            dataKey={xKey}
+            tickFormatter={formatX}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+          />
+          <YAxis
+            yAxisId="left"
+            tickFormatter={(v) => formatY(v, series[0]?.format)}
+            tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+            axisLine={false}
+            tickLine={false}
+            width={58}
+          />
+          {rightSeries && (
+            <YAxis
+              yAxisId="right"
+              orientation="right"
+              tickFormatter={(v) => formatY(v, rightSeries.format)}
+              tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+              axisLine={false}
+              tickLine={false}
+              width={44}
+            />
+          )}
+          <Tooltip
+            content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} />}
+          />
           {legendVisible && <Legend wrapperStyle={{ fontSize: '12px' }} />}
           {series.map((s, idx) => {
             const color = s.color || CHART_COLORS[idx % CHART_COLORS.length];
             const axisId = getAxisId(s, idx);
             if (s.type === 'line' || (idx > 0 && !s.type)) {
-              return <Line key={s.key} yAxisId={axisId} type="monotone" dataKey={s.key} name={s.label} stroke={color} strokeWidth={2.25} isAnimationActive={false} dot={false} />;
+              return (
+                <Line
+                  key={s.key}
+                  yAxisId={axisId}
+                  type="monotone"
+                  dataKey={s.key}
+                  name={s.label}
+                  stroke={color}
+                  strokeWidth={2.25}
+                  isAnimationActive={false}
+                  dot={false}
+                />
+              );
             }
             if (s.type === 'area') {
-              return <Area key={s.key} yAxisId={axisId} type="monotone" dataKey={s.key} name={s.label} stroke={color} fill={color} fillOpacity={0.15} isAnimationActive={false} />;
+              return (
+                <Area
+                  key={s.key}
+                  yAxisId={axisId}
+                  type="monotone"
+                  dataKey={s.key}
+                  name={s.label}
+                  stroke={color}
+                  fill={color}
+                  fillOpacity={0.15}
+                  isAnimationActive={false}
+                />
+              );
             }
-            return <Bar key={s.key} yAxisId={axisId} dataKey={s.key} name={s.label} fill={color} radius={[6, 6, 0, 0]} isAnimationActive={false} />;
+            return (
+              <Bar
+                key={s.key}
+                yAxisId={axisId}
+                dataKey={s.key}
+                name={s.label}
+                fill={color}
+                radius={[6, 6, 0, 0]}
+                isAnimationActive={false}
+              />
+            );
           })}
         </ComposedChart>
       );
     }
 
-    // Default: bar / stacked_bar
     const isStacked = chartType === 'stacked_bar';
     return (
       <BarChart data={rows} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
-        {showGrid && <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />}
-        <XAxis dataKey={xKey} tickFormatter={formatX} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} minTickGap={16} />
-        <YAxis tickFormatter={(v) => formatY(v)} tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }} axisLine={false} tickLine={false} width={58} />
-        <Tooltip content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} showTotal={isStacked} />} cursor={{ fill: 'var(--muted)', opacity: 0.4 }} />
+        {showGrid && (
+          <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
+        )}
+        <XAxis
+          dataKey={xKey}
+          tickFormatter={formatX}
+          tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+          axisLine={false}
+          tickLine={false}
+          minTickGap={16}
+        />
+        <YAxis
+          tickFormatter={(v) => formatY(v)}
+          tick={{ fontSize: 11, fill: 'var(--muted-foreground)' }}
+          axisLine={false}
+          tickLine={false}
+          width={58}
+        />
+        <Tooltip
+          content={
+            <CustomTooltip
+              series={series}
+              xFormat={xFormat}
+              yFormat={yFormat}
+              showTotal={isStacked}
+            />
+          }
+          cursor={{ fill: 'var(--muted)', opacity: 0.4 }}
+        />
         {legendVisible && <Legend wrapperStyle={{ fontSize: '12px' }} />}
         {series.map((s, idx) => (
           <Bar
@@ -515,7 +581,9 @@ export const A2uiChart = memo(function A2uiChart({
             {subtitle && <CardDescription className="mt-1">{subtitle}</CardDescription>}
           </div>
           {clickAction && (
-            <span className="text-[11px] text-muted-foreground hidden sm:inline">Click a point to drill down</span>
+            <span className="text-[11px] text-muted-foreground hidden sm:inline">
+              Click a point to drill down
+            </span>
           )}
         </CardHeader>
       )}

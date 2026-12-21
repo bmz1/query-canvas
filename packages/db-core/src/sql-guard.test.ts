@@ -4,7 +4,9 @@ import { validateReadOnlySql, parsePostgresUri } from './index.js';
 
 describe('validateReadOnlySql security guardrails', () => {
   it('allows simple SELECT and WITH queries and extracts table names', () => {
-    const res = validateReadOnlySql('SELECT o.id, org.name FROM public.orders o JOIN organizations org ON o.organization_id = org.id');
+    const res = validateReadOnlySql(
+      'SELECT o.id, org.name FROM public.orders o JOIN organizations org ON o.organization_id = org.id',
+    );
     assert.equal(res.valid, true);
     assert.ok(res.tables.includes('public.orders'));
     assert.ok(res.tables.includes('organizations'));
@@ -15,7 +17,7 @@ describe('validateReadOnlySql security guardrails', () => {
     for (const sql of [
       'DELETE FROM orders WHERE id = 1',
       'DROP TABLE orders',
-      'UPDATE orders SET status = \'paid\'',
+      "UPDATE orders SET status = 'paid'",
       'INSERT INTO orders (id) VALUES (99)',
       'TRUNCATE TABLE users',
       'ALTER TABLE users ADD COLUMN x int',
@@ -31,7 +33,9 @@ describe('validateReadOnlySql security guardrails', () => {
   });
 
   it('blocks write CTEs', () => {
-    const res = validateReadOnlySql('WITH deleted AS (DELETE FROM refunds RETURNING *) SELECT * FROM deleted');
+    const res = validateReadOnlySql(
+      'WITH deleted AS (DELETE FROM refunds RETURNING *) SELECT * FROM deleted',
+    );
     assert.equal(res.valid, false);
   });
 
@@ -49,7 +53,9 @@ describe('validateReadOnlySql security guardrails', () => {
 
 describe('parsePostgresUri', () => {
   it('parses postgres:// URIs accurately', () => {
-    const cfg = parsePostgresUri('postgres://sample_ro:secret@localhost:5453/northstar_analytics?sslmode=require');
+    const cfg = parsePostgresUri(
+      'postgres://sample_ro:secret@localhost:5453/northstar_analytics?sslmode=require',
+    );
     assert.equal(cfg.host, 'localhost');
     assert.equal(cfg.port, 5453);
     assert.equal(cfg.database, 'northstar_analytics');

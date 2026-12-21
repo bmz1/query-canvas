@@ -15,7 +15,7 @@ function resolveEncryptionKey(): Buffer {
   }
   if (!ephemeralKey) {
     console.warn(
-      '[env] APP_ENCRYPTION_KEY missing or invalid (expected 64 hex chars). Using ephemeral key for this process.'
+      '[env] APP_ENCRYPTION_KEY missing or invalid (expected 64 hex chars). Using ephemeral key for this process.',
     );
     ephemeralKey = crypto.randomBytes(32).toString('hex');
   }
@@ -39,6 +39,13 @@ export const env = {
   defaultGeminiModel: process.env.DEFAULT_GEMINI_MODEL || 'gemini-3-flash-preview',
   defaultOpenRouterModel:
     process.env.DEFAULT_OPENROUTER_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  decisionProvider: (['auto', 'gemini', 'openrouter', 'none'].includes(
+    process.env.DECISION_PROVIDER || '',
+  )
+    ? process.env.DECISION_PROVIDER
+    : 'auto') as 'auto' | 'gemini' | 'openrouter' | 'none',
+  decisionGeminiModel: process.env.DECISION_GEMINI_MODEL || 'gemini-decision-2',
+  decisionOpenRouterModel: process.env.DECISION_OPENROUTER_MODEL || 'typesafe/jev-latest',
   sqlStatementTimeoutMs: Number(process.env.SQL_STATEMENT_TIMEOUT_MS || '10000'),
   sqlMaxRows: Number(process.env.SQL_MAX_ROWS || '1000'),
 };

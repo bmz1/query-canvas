@@ -12,10 +12,14 @@ const SYSTEM_SCHEMAS = `('pg_catalog', 'information_schema', 'pg_toast')`;
 
 export async function auditPrivileges(client: pg.PoolClient): Promise<PrivilegeAudit> {
   const versionRes = await client.query<{ server_version: string }>('SHOW server_version');
-  const roRes = await client.query<{ default_transaction_read_only: string }>('SHOW default_transaction_read_only');
-  const roleRes = await client.query<{ rolsuper: boolean; rolcreatedb: boolean; rolcreaterole: boolean }>(
-    `SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user`
+  const roRes = await client.query<{ default_transaction_read_only: string }>(
+    'SHOW default_transaction_read_only',
   );
+  const roleRes = await client.query<{
+    rolsuper: boolean;
+    rolcreatedb: boolean;
+    rolcreaterole: boolean;
+  }>(`SELECT rolsuper, rolcreatedb, rolcreaterole FROM pg_roles WHERE rolname = current_user`);
   const privRes = await client.query<{ privilege_type: string; table_count: string }>(`
     SELECT privilege_type, COUNT(*)::text AS table_count
     FROM information_schema.role_table_grants
@@ -47,7 +51,7 @@ export async function auditPrivileges(client: pg.PoolClient): Promise<PrivilegeA
 
 export async function discoverSchema(
   client: pg.PoolClient,
-  options: { profileSamples?: boolean; maxProfileTables?: number } = {}
+  options: { profileSamples?: boolean; maxProfileTables?: number } = {},
 ): Promise<DiscoveredSchema> {
   const objectsRes = await client.query<{
     schema_name: string;
@@ -159,7 +163,7 @@ export async function discoverSchema(
   for (const r of fkRes.rows) {
     fkMap.set(
       `${r.schema_name}.${r.table_name}.${r.column_name}`,
-      `${r.ref_schema}.${r.ref_table}.${r.ref_column}`
+      `${r.ref_schema}.${r.ref_table}.${r.ref_column}`,
     );
   }
 
@@ -176,8 +180,15 @@ export async function discoverSchema(
   for (const row of objectsRes.rows) {
     schemasSet.add(row.schema_name);
     const key = `${row.schema_name}.${row.table_name}`;
-    const objectType: DiscoveredObject['objectType'] =
-      row.relkind === 'v' ? 'view' : row.relkind === 'm' ? 'matview' : 'table';
+    let objectType: DiscoveredObject['objectType'] = 'table';
+    switch (row.relkind) {
+      case 'v':
+        objectType = 'view';
+        break;
+      case 'm':
+        objectType = 'matview';
+        break;
+    }
     objectMap.set(key, {
       schemaName: row.schema_name,
       tableName: row.table_name,
@@ -220,13 +231,17 @@ export async function discoverSchema(
   // Optionally profile low-cardinality text columns (safe read-only sampling)
   if (options.profileSamples) {
     const maxTables = options.maxProfileTables ?? 15;
-    const candidates = objects.filter((o) => o.objectType === 'table' && o.estimatedRows <= 50_000).slice(0, maxTables);
+    const candidates = objects
+      .filter((o) => o.objectType === 'table' && o.estimatedRows <= 50_000)
+      .slice(0, maxTables);
     for (const obj of candidates) {
       const textCols = obj.columns.filter(
         (c) =>
           !c.enumValues &&
           (c.dataType === 'text' || c.dataType === 'character varying') &&
-          !/(email|name|description|comment|token|password|secret|hash|address|phone|url|number)/i.test(c.columnName)
+          !/(email|name|description|comment|token|password|secret|hash|address|phone|url|number)/i.test(
+            c.columnName,
+          ),
       );
       for (const col of textCols.slice(0, 4)) {
         try {
@@ -234,7 +249,7 @@ export async function discoverSchema(
             `SELECT DISTINCT ${quoteIdent(col.columnName)}::text AS val
              FROM ${quoteIdent(obj.schemaName)}.${quoteIdent(obj.tableName)}
              WHERE ${quoteIdent(col.columnName)} IS NOT NULL
-             LIMIT 13`
+             LIMIT 13`,
           );
           if (sampleRes.rows.length > 0 && sampleRes.rows.length <= 12) {
             col.sampleValues = sampleRes.rows.map((r) => r.val);
@@ -276,7 +291,12 @@ export function diffSchemas(previous: DiscoveredObject[], next: DiscoveredObject
       if (!oldCol) {
         addedColumns.push({ object: key, column: colName, dataType: col.dataType });
       } else if (oldCol.dataType !== col.dataType) {
-        changedColumns.push({ object: key, column: colName, from: oldCol.dataType, to: col.dataType });
+        changedColumns.push({
+          object: key,
+          column: colName,
+          from: oldCol.dataType,
+          to: col.dataType,
+        });
       }
     }
     for (const [colName] of prevCols) {
@@ -303,7 +323,7 @@ export function serializeSchemaForLlm(
   objects: DiscoveredObject[],
   userPrompt = '',
   mentionedTables: string[] = [],
-  maxTables = 25
+  maxTables = 25,
 ): { text: string; selectedTables: string[] } {
   const included = objects.filter((o) => o.isIncluded);
   let selected = included;
@@ -330,7 +350,9 @@ export function serializeSchemaForLlm(
     });
 
     scored.sort((a, b) => b.score - a.score);
-    const pickedKeys = new Set(scored.slice(0, Math.min(18, maxTables)).map((s) => `${s.obj.schemaName}.${s.obj.tableName}`));
+    const pickedKeys = new Set(
+      scored.slice(0, Math.min(18, maxTables)).map((s) => `${s.obj.schemaName}.${s.obj.tableName}`),
+    );
 
     // Add 1-hop FK neighbors up to maxTables
     for (const obj of included) {
@@ -363,10 +385,11 @@ export function serializeSchemaForLlm(
       if (c.fkTarget) flags.push(`FK -> ${c.fkTarget}`);
       if (!c.isNullable) flags.push('NOT NULL');
       if (c.enumValues?.length) flags.push(`enum[${c.enumValues.join(', ')}]`);
-      else if (c.sampleValues?.length) flags.push(`values[${c.sampleValues.slice(0, 8).join(', ')}]`);
+      else if (c.sampleValues?.length)
+        flags.push(`values[${c.sampleValues.slice(0, 8).join(', ')}]`);
       const cDesc = c.description || c.comment;
       lines.push(
-        `- ${c.columnName}: ${c.dataType}${flags.length ? ` (${flags.join(', ')})` : ''}${cDesc ? ` — ${cDesc}` : ''}`
+        `- ${c.columnName}: ${c.dataType}${flags.length ? ` (${flags.join(', ')})` : ''}${cDesc ? ` — ${cDesc}` : ''}`,
       );
     }
     lines.push('');

@@ -11,6 +11,8 @@ Ask a question in plain English, inspect the SQL, and save the result as an inte
 [![A2UI v1.0](https://img.shields.io/badge/Protocol-A2UI%20v1.0-6366f1)](#composable-a2ui-v10-catalog)
 [![CI](https://github.com/bmz1/query-canvas/actions/workflows/ci.yml/badge.svg)](https://github.com/bmz1/query-canvas/actions/workflows/ci.yml)
 
+![QueryCanvas conversational analytics view with an interactive stacked bar chart](./docs/screenshots/chat-analytics.png)
+
 ---
 
 ## Features
@@ -23,6 +25,22 @@ Ask a question in plain English, inspect the SQL, and save the result as an inte
 - **Read-only queries** — Engine-specific SQL checks, timeouts, and row limits apply to generated queries.
 - **Provider selection** — Choose OpenRouter, Gemini, OpenAI, or Anthropic. The optional decision model can route questions and choose visualizations.
 - **Saved analyses** — Pin a result in the gallery and refresh it by rerunning its SQL without an AI call.
+
+---
+
+## Screenshots
+
+### Chart Gallery
+
+Saved charts and dashboards across conversations with grid/canvas views, database and date-range filters, and zero-LLM live SQL refresh.
+
+![QueryCanvas Chart Gallery showing pinned interactive charts and filters](./docs/screenshots/chart-gallery.png)
+
+### Schema Explorer & Live Table Preview
+
+Inspect tables, columns, and relationships, mention `@tables` directly in prompts, and preview 25 rows inline in the docked bottom pane.
+
+![QueryCanvas Schema drawer with expanded orders table and docked live row preview](./docs/screenshots/schema-drawer.png)
 
 ---
 

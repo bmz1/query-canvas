@@ -10,6 +10,7 @@ import type {
   ConnectionSummary,
   ConversationSummary,
   DiscoveredSchema,
+  GalleryLayout,
   LlmModelOption,
   LlmProviderId,
   SettingsResponse,
@@ -17,8 +18,10 @@ import type {
 } from '@/lib/types';
 import { groupConversationsByDate } from '@/lib/utils';
 import { toast } from 'sonner';
+import type { EditableChartType } from './components/a2ui/ChartControls';
 import { applyA2uiMessage } from './components/a2ui/data-model';
 import { AddDatabaseWizard } from './components/AddDatabaseWizard';
+import { ChartGalleryView } from './components/app/ChartGalleryView';
 import { Composer } from './components/app/Composer';
 import { Sidebar } from './components/app/Sidebar';
 import { ThreadMessageList } from './components/app/ThreadMessageList';
@@ -41,7 +44,9 @@ function readStoredModel(): { provider?: LlmProviderId; model?: string } | null 
 export function App() {
   const navigate = useNavigate();
   const threadMatch = useMatch({ from: '/t/$threadId', shouldThrow: false });
+  const galleryMatch = useMatch({ from: '/gallery', shouldThrow: false });
   const routeThreadId = threadMatch?.params.threadId ?? null;
+  const isGalleryView = Boolean(galleryMatch);
   const justCreatedConvIdRef = useRef<string | null>(null);
   const initialRouteHasThreadRef = useRef<boolean>(Boolean(routeThreadId));
 
@@ -67,6 +72,12 @@ export function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [surfaces, setSurfaces] = useState<SurfaceRecord[]>([]);
   const [artifacts, setArtifacts] = useState<SurfaceRecord[]>([]);
+  const [galleryLayout, setGalleryLayout] = useState<GalleryLayout>({
+    viewMode: 'grid',
+    order: [],
+    spans: {},
+    dateRange: 'all',
+  });
 
   // Streaming state
   const [isStreaming, setIsStreaming] = useState(false);
@@ -77,7 +88,10 @@ export function App() {
   const [prompt, setPrompt] = useState('');
   const [provider, setProvider] = useState<LlmProviderId>(() => {
     const saved = readStoredModel();
-    return saved?.provider === 'gemini' || saved?.provider === 'openrouter'
+    return saved?.provider === 'gemini' ||
+      saved?.provider === 'openrouter' ||
+      saved?.provider === 'openai' ||
+      saved?.provider === 'anthropic'
       ? saved.provider
       : 'openrouter';
   });
@@ -89,8 +103,12 @@ export function App() {
   });
   const [openRouterModels, setOpenRouterModels] = useState<LlmModelOption[]>([]);
   const [geminiApiModels, setGeminiApiModels] = useState<LlmModelOption[]>([]);
+  const [openaiApiModels, setOpenaiApiModels] = useState<LlmModelOption[]>([]);
+  const [anthropicApiModels, setAnthropicApiModels] = useState<LlmModelOption[]>([]);
   const [loadingOpenRouter, setLoadingOpenRouter] = useState(false);
   const [loadingGemini, setLoadingGemini] = useState(false);
+  const [loadingOpenai, setLoadingOpenai] = useState(false);
+  const [loadingAnthropic, setLoadingAnthropic] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -103,7 +121,8 @@ export function App() {
   const [drawerTab, setDrawerTab] = useState<DrawerTab>('schema');
   const [activeDrawerSurfaceId, setActiveDrawerSurfaceId] = useState<string | null>(null);
   const [sqlDraft, setSqlDraft] = useState('');
-  const [refreshingSurfaceId, setRefreshingSurfaceId] = useState<string | null>(null);
+  const [refreshingSurfaceIds, setRefreshingSurfaceIds] = useState<Set<string>>(() => new Set());
+  const [isRefreshingAll, setIsRefreshingAll] = useState(false);
   const [connectingSample, setConnectingSample] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
@@ -129,30 +148,36 @@ export function App() {
   const loadSettings = useCallback(async () => {
     const s = await api.getSettings();
     setSettings(s);
+    const hasKeyMap: Record<LlmProviderId, boolean> = {
+      openrouter: s.hasOpenRouterKey,
+      gemini: s.hasGeminiKey,
+      openai: s.hasOpenaiKey,
+      anthropic: s.hasAnthropicKey,
+    };
+    const defaultModelMap: Record<LlmProviderId, string> = {
+      openrouter: s.defaultOpenRouterModel,
+      gemini: s.defaultGeminiModel,
+      openai: s.defaultOpenaiModel,
+      anthropic: s.defaultAnthropicModel,
+    };
+    const anyKey = Object.values(hasKeyMap).some(Boolean);
     let chosenProvider: LlmProviderId = s.defaultProvider;
-    if (s.defaultProvider === 'openrouter' && s.hasOpenRouterKey) {
-      chosenProvider = 'openrouter';
-    } else if (s.defaultProvider === 'gemini' && s.hasGeminiKey) {
-      chosenProvider = 'gemini';
-    } else if (s.hasOpenRouterKey) {
-      chosenProvider = 'openrouter';
-    } else if (s.hasGeminiKey) {
-      chosenProvider = 'gemini';
+    if (!hasKeyMap[chosenProvider]) {
+      const firstConfigured = (
+        ['openrouter', 'openai', 'anthropic', 'gemini'] as LlmProviderId[]
+      ).find((p) => hasKeyMap[p]);
+      if (firstConfigured) chosenProvider = firstConfigured;
     }
     if (!initialRouteHasThreadRef.current) {
       const savedChoice = readStoredModel();
       const savedUsable =
-        savedChoice?.provider &&
-        savedChoice?.model &&
-        ((savedChoice.provider === 'openrouter' && s.hasOpenRouterKey) ||
-          (savedChoice.provider === 'gemini' && s.hasGeminiKey) ||
-          (!s.hasOpenRouterKey && !s.hasGeminiKey));
+        savedChoice?.provider && savedChoice?.model && (hasKeyMap[savedChoice.provider] || !anyKey);
       if (savedUsable && savedChoice?.provider && savedChoice?.model) {
         setProvider(savedChoice.provider);
         setModel(savedChoice.model);
       } else {
         setProvider(chosenProvider);
-        setModel(chosenProvider === 'openrouter' ? s.defaultOpenRouterModel : s.defaultGeminiModel);
+        setModel(defaultModelMap[chosenProvider]);
       }
     }
   }, []);
@@ -174,6 +199,15 @@ export function App() {
   const loadArtifacts = useCallback(async () => {
     const res = await api.listArtifacts();
     setArtifacts(res.artifacts);
+  }, []);
+
+  const loadGalleryLayout = useCallback(async () => {
+    try {
+      const res = await api.getGalleryLayout();
+      setGalleryLayout(res.layout);
+    } catch {
+      // Keep default layout cleanly
+    }
   }, []);
 
   const loadOpenRouterModels = useCallback(async (refresh = false) => {
@@ -201,14 +235,42 @@ export function App() {
     }
   }, []);
 
+  const loadOpenaiModels = useCallback(async (refresh = false) => {
+    setLoadingOpenai(true);
+    try {
+      const res = await api.listOpenaiModels(refresh);
+      setOpenaiApiModels(res.models);
+    } catch (err) {
+      if (refresh) toast.error(err instanceof Error ? err.message : 'Failed to load OpenAI models');
+    } finally {
+      setLoadingOpenai(false);
+    }
+  }, []);
+
+  const loadAnthropicModels = useCallback(async (refresh = false) => {
+    setLoadingAnthropic(true);
+    try {
+      const res = await api.listAnthropicModels(refresh);
+      setAnthropicApiModels(res.models);
+    } catch (err) {
+      if (refresh)
+        toast.error(err instanceof Error ? err.message : 'Failed to load Anthropic models');
+    } finally {
+      setLoadingAnthropic(false);
+    }
+  }, []);
+
   useEffect(() => {
     Promise.all([
       loadSettings(),
       loadConnections(),
       loadConversations(),
       loadArtifacts(),
+      loadGalleryLayout(),
       loadOpenRouterModels(false),
       loadGeminiModels(false),
+      loadOpenaiModels(false),
+      loadAnthropicModels(false),
     ]).catch((err) => {
       setBootError(err instanceof Error ? err.message : 'Unable to reach backend server on :4100');
     });
@@ -217,8 +279,11 @@ export function App() {
     loadConnections,
     loadConversations,
     loadArtifacts,
+    loadGalleryLayout,
     loadOpenRouterModels,
     loadGeminiModels,
+    loadOpenaiModels,
+    loadAnthropicModels,
   ]);
 
   useEffect(() => {
@@ -270,13 +335,14 @@ export function App() {
       setMessages([]);
       setSurfaces([]);
       setPrompt('');
-      if (!opts?.skipNavigate && routeThreadId) navigate({ to: '/' });
+      if (!opts?.skipNavigate && (routeThreadId || isGalleryView)) navigate({ to: '/' });
       setTimeout(() => textareaRef.current?.focus(), 40);
     },
-    [navigate, routeThreadId],
+    [navigate, routeThreadId, isGalleryView],
   );
 
   useEffect(() => {
+    if (isGalleryView) return;
     if (!routeThreadId) {
       if (activeConversationId !== null && !isStreaming) handleNewChat({ skipNavigate: true });
       return;
@@ -288,15 +354,26 @@ export function App() {
     if (routeThreadId !== activeConversationId && !isStreaming) {
       void openConversation(routeThreadId);
     }
-  }, [routeThreadId, activeConversationId, isStreaming, openConversation, handleNewChat]);
+  }, [
+    isGalleryView,
+    routeThreadId,
+    activeConversationId,
+    isStreaming,
+    openConversation,
+    handleNewChat,
+  ]);
 
   useEffect(() => {
+    if (isGalleryView) {
+      document.title = 'Chart Gallery — QueryCanvas';
+      return;
+    }
     const title = activeConversation?.title;
     document.title =
       title && title !== 'New chat'
         ? `${title} — QueryCanvas`
         : 'QueryCanvas — Local-First Chat with Your Database';
-  }, [activeConversation?.title]);
+  }, [isGalleryView, activeConversation?.title]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -518,11 +595,17 @@ export function App() {
     }
     const missingKey =
       (provider === 'gemini' && !settings?.hasGeminiKey) ||
-      (provider === 'openrouter' && !settings?.hasOpenRouterKey);
+      (provider === 'openrouter' && !settings?.hasOpenRouterKey) ||
+      (provider === 'openai' && !settings?.hasOpenaiKey) ||
+      (provider === 'anthropic' && !settings?.hasAnthropicKey);
     if (missingKey) {
-      toast.error(
-        `Add your ${provider === 'gemini' ? 'Gemini' : 'OpenRouter'} API key to start querying.`,
-      );
+      const providerNames: Record<LlmProviderId, string> = {
+        gemini: 'Gemini',
+        openrouter: 'OpenRouter',
+        openai: 'OpenAI',
+        anthropic: 'Anthropic',
+      };
+      toast.error(`Add your ${providerNames[provider]} API key to start querying.`);
       setSettingsOpen(true);
       return;
     }
@@ -558,7 +641,7 @@ export function App() {
   };
 
   const handleTogglePin = async (surface: SurfaceRecord) => {
-    if (!surface.messageId || surface.messageId.startsWith('temp_asst_')) {
+    if (surface.messageId?.startsWith('temp_asst_')) {
       toast.message('Saving dashboard…');
       return;
     }
@@ -568,36 +651,74 @@ export function App() {
       setSurfaces((prev) =>
         prev.map((s) => (s.surfaceId === surface.surfaceId ? { ...s, isPinned: nextPinned } : s)),
       );
+      if (!nextPinned) {
+        setArtifacts((prev) => prev.filter((a) => a.surfaceId !== surface.surfaceId));
+      }
       await loadArtifacts();
-      toast.success(nextPinned ? 'Pinned to Artifacts' : 'Unpinned');
+      toast.success(nextPinned ? 'Saved to Chart Gallery' : 'Removed from Chart Gallery');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Failed to update pin');
+      toast.error(err instanceof Error ? err.message : 'Failed to update saved chart');
     }
   };
 
-  const handleRefreshSurface = async (surface: SurfaceRecord) => {
-    if (!surface.messageId || surface.messageId.startsWith('temp_asst_')) {
-      toast.message('Saving dashboard…');
-      return;
-    }
-    setRefreshingSurfaceId(surface.surfaceId);
+  const refreshSingleSurface = async (surface: SurfaceRecord): Promise<boolean> => {
+    setRefreshingSurfaceIds((prev) => {
+      const next = new Set(prev);
+      next.add(surface.surfaceId);
+      return next;
+    });
     try {
       const res = await api.refreshSurface(surface.surfaceId);
+      const nextUpdatedAt = res.updatedAt ?? new Date().toISOString();
       setSurfaces((prev) =>
         prev.map((s) =>
-          s.surfaceId === surface.surfaceId ? { ...s, dataModel: res.dataModel } : s,
+          s.surfaceId === surface.surfaceId
+            ? { ...s, dataModel: res.dataModel, updatedAt: nextUpdatedAt }
+            : s,
         ),
       );
       setArtifacts((prev) =>
         prev.map((a) =>
-          a.surfaceId === surface.surfaceId ? { ...a, dataModel: res.dataModel } : a,
+          a.surfaceId === surface.surfaceId
+            ? { ...a, dataModel: res.dataModel, updatedAt: nextUpdatedAt }
+            : a,
         ),
       );
-      toast.success('Refreshed live from Postgres');
+      return true;
     } catch (err) {
       toast.error(err instanceof Error ? err.message : 'Refresh failed');
+      return false;
     } finally {
-      setRefreshingSurfaceId(null);
+      setRefreshingSurfaceIds((prev) => {
+        const next = new Set(prev);
+        next.delete(surface.surfaceId);
+        return next;
+      });
+    }
+  };
+
+  const handleRefreshSurface = async (surface: SurfaceRecord) => {
+    if (surface.messageId?.startsWith('temp_asst_')) {
+      toast.message('Saving dashboard…');
+      return;
+    }
+    const ok = await refreshSingleSurface(surface);
+    if (ok) toast.success('Refreshed live from database');
+  };
+
+  const handleRefreshAll = async (targets: SurfaceRecord[]) => {
+    if (targets.length === 0 || isRefreshingAll) return;
+    setIsRefreshingAll(true);
+    try {
+      const results = await Promise.all(targets.map((t) => refreshSingleSurface(t)));
+      const refreshedCount = results.filter(Boolean).length;
+      if (refreshedCount === targets.length) {
+        toast.success(`Refreshed ${refreshedCount} chart${refreshedCount === 1 ? '' : 's'} live`);
+      } else if (refreshedCount > 0) {
+        toast.warning(`Refreshed ${refreshedCount} of ${targets.length} charts`);
+      }
+    } finally {
+      setIsRefreshingAll(false);
     }
   };
 
@@ -634,10 +755,51 @@ export function App() {
     setDrawerTab('protocol');
     setDrawerOpen(true);
   }, []);
-  const stableOnOpenSqlEditor = useCallback((sql: string) => {
+  const stableOnOpenSqlEditor = useCallback((sql: string, connectionId?: string) => {
+    if (connectionId) setActiveConnectionId(connectionId);
     setSqlDraft(sql);
     setDrawerTab('sql');
     setDrawerOpen(true);
+  }, []);
+
+  const stableOnUpdateChartSpec = useCallback(
+    (
+      surfaceId: string,
+      componentId: string,
+      patch: {
+        chartType?: EditableChartType;
+        title?: string;
+        showLegend?: boolean;
+        topN?: number | null;
+        asTable?: boolean;
+      },
+    ) => {
+      void api
+        .callSurfaceRpc(surfaceId, 'update_chart_spec', { componentId, ...patch })
+        .then((res) => {
+          const applyPatch = (s: SurfaceRecord): SurfaceRecord =>
+            s.surfaceId === surfaceId
+              ? {
+                  ...s,
+                  title: res.title ?? s.title,
+                  components: res.components ?? s.components,
+                  dataModel: res.dataModel ?? s.dataModel,
+                  updatedAt: res.updatedAt ?? s.updatedAt,
+                }
+              : s;
+          setSurfaces((prev) => prev.map(applyPatch));
+          setArtifacts((prev) => prev.map(applyPatch));
+        })
+        .catch((err) => {
+          toast.error(err instanceof Error ? err.message : 'Failed to update chart');
+        });
+    },
+    [],
+  );
+
+  const handleGalleryLayoutChange = useCallback((next: GalleryLayout) => {
+    setGalleryLayout(next);
+    void api.saveGalleryLayout(next).catch(() => {});
   }, []);
 
   const handlePromptChange = (val: string) => {
@@ -675,6 +837,20 @@ export function App() {
         : (settings?.models ?? []).filter((m) => m.provider === 'gemini'),
     [geminiApiModels, settings],
   );
+  const openaiModels = useMemo(
+    () =>
+      openaiApiModels.length > 0
+        ? openaiApiModels
+        : (settings?.models ?? []).filter((m) => m.provider === 'openai'),
+    [openaiApiModels, settings],
+  );
+  const anthropicModels = useMemo(
+    () =>
+      anthropicApiModels.length > 0
+        ? anthropicApiModels
+        : (settings?.models ?? []).filter((m) => m.provider === 'anthropic'),
+    [anthropicApiModels, settings],
+  );
   const fallbackOpenRouterModels = useMemo(
     () => (settings?.models ?? []).filter((m) => m.provider === 'openrouter'),
     [settings],
@@ -683,7 +859,9 @@ export function App() {
     openRouterModels.length > 0 ? openRouterModels : fallbackOpenRouterModels;
   const hasActiveKey = Boolean(
     (provider === 'gemini' && settings?.hasGeminiKey) ||
-    (provider === 'openrouter' && settings?.hasOpenRouterKey),
+    (provider === 'openrouter' && settings?.hasOpenRouterKey) ||
+    (provider === 'openai' && settings?.hasOpenaiKey) ||
+    (provider === 'anthropic' && settings?.hasAnthropicKey),
   );
   const isCanvasOpen = drawerOpen && drawerTab === 'canvas';
   const isNewChatView = messages.length === 0 && !isStreaming;
@@ -708,6 +886,8 @@ export function App() {
       model={model}
       hasActiveKey={hasActiveKey}
       geminiModels={geminiModels}
+      openaiModels={openaiModels}
+      anthropicModels={anthropicModels}
       openRouterModels={activeOpenRouterModels}
       loadingOpenRouter={loadingOpenRouter}
       onRefreshOpenRouter={() => void loadOpenRouterModels(true)}
@@ -760,6 +940,7 @@ export function App() {
           await api.deleteConnection(conn.id);
           await loadConnections();
           await loadConversations();
+          await loadArtifacts();
           toast.success(`Removed ${conn.name}`);
         }}
         onOpenWizard={() => setWizardOpen(true)}
@@ -770,13 +951,11 @@ export function App() {
           await api.deleteConversation(id);
           if (activeConversationId === id) handleNewChat();
           await loadConversations();
+          await loadArtifacts();
         }}
-        artifacts={artifacts}
-        onOpenArtifact={(surfaceId) => {
-          setActiveDrawerSurfaceId(surfaceId);
-          setDrawerTab('canvas');
-          setDrawerOpen(true);
-        }}
+        savedCount={artifacts.length}
+        isGalleryActive={isGalleryView}
+        onOpenGallery={() => navigate({ to: '/gallery' })}
         onNewChat={() => handleNewChat()}
         onOpenCommand={() => setCommandOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
@@ -799,11 +978,13 @@ export function App() {
               </Button>
             )}
             <span className="text-[13px] font-medium text-foreground/85 truncate">
-              {activeConversation?.title && activeConversation.title !== 'New chat'
-                ? activeConversation.title
-                : (activeConnection?.name ?? '')}
+              {isGalleryView
+                ? 'Chart Gallery'
+                : activeConversation?.title && activeConversation.title !== 'New chat'
+                  ? activeConversation.title
+                  : (activeConnection?.name ?? '')}
             </span>
-            {activeConnection && isNewChatView && (
+            {activeConnection && isNewChatView && !isGalleryView && (
               <span className="text-[12px] text-muted-foreground hidden sm:inline">
                 {activeConnection.tableCount} tables
               </span>
@@ -839,7 +1020,26 @@ export function App() {
           </div>
         )}
 
-        {isNewChatView ? (
+        {isGalleryView ? (
+          <ChartGalleryView
+            artifacts={artifacts}
+            layout={galleryLayout}
+            onLayoutChange={handleGalleryLayoutChange}
+            refreshingSurfaceIds={refreshingSurfaceIds}
+            isRefreshingAll={isRefreshingAll}
+            onRefresh={stableOnRefresh}
+            onRefreshAll={(targets) => void handleRefreshAll(targets)}
+            onTogglePin={stableOnTogglePin}
+            onOpenThread={(convId) =>
+              navigate({ to: '/t/$threadId', params: { threadId: convId } })
+            }
+            onOpenSqlEditor={stableOnOpenSqlEditor}
+            onInspectJson={stableOnInspectJson}
+            onOpenInCanvas={stableOnOpenInCanvas}
+            onUpdateChartSpec={stableOnUpdateChartSpec}
+            onBackToChat={() => handleNewChat()}
+          />
+        ) : isNewChatView ? (
           <WelcomeView
             activeConnection={activeConnection}
             connectingSample={connectingSample}
@@ -858,7 +1058,7 @@ export function App() {
               streamingMsgKey={streamingMsgKey}
               isCanvasOpen={isCanvasOpen}
               activeDrawerSurfaceId={activeDrawerSurface?.surfaceId}
-              refreshingSurfaceId={refreshingSurfaceId}
+              refreshingSurfaceIds={refreshingSurfaceIds}
               copiedId={copiedId}
               onCopyMessage={(id, text) => {
                 void navigator.clipboard.writeText(text).then(() => {
@@ -874,6 +1074,7 @@ export function App() {
               onOpenInCanvas={stableOnOpenInCanvas}
               onInspectJson={stableOnInspectJson}
               onOpenSqlEditor={stableOnOpenSqlEditor}
+              onUpdateChartSpec={stableOnUpdateChartSpec}
             />
             <div className="px-4 sm:px-6 pb-3 pt-2 shrink-0">{composerElement('docked')}</div>
           </>
@@ -899,6 +1100,10 @@ export function App() {
         onFollowUp={stableOnFollowUp}
         onTogglePin={stableOnTogglePin}
         onRefreshSurface={stableOnRefresh}
+        isRefreshingSurface={Boolean(
+          activeDrawerSurface && refreshingSurfaceIds.has(activeDrawerSurface.surfaceId),
+        )}
+        onUpdateChartSpec={stableOnUpdateChartSpec}
       />
 
       <AddDatabaseWizard
@@ -917,13 +1122,23 @@ export function App() {
         settings={settings}
         openRouterModels={activeOpenRouterModels}
         geminiModels={geminiModels}
+        openaiModels={openaiModels}
+        anthropicModels={anthropicModels}
         loadingOpenRouter={loadingOpenRouter}
         loadingGemini={loadingGemini}
+        loadingOpenai={loadingOpenai}
+        loadingAnthropic={loadingAnthropic}
+        isDark={isDark}
+        onToggleTheme={() => setIsDark((d) => !d)}
         onRefreshOpenRouter={() => void loadOpenRouterModels(true)}
         onRefreshGemini={() => void loadGeminiModels(true)}
+        onRefreshOpenai={() => void loadOpenaiModels(true)}
+        onRefreshAnthropic={() => void loadAnthropicModels(true)}
         onSaved={() => {
           void loadSettings();
           void loadGeminiModels(true);
+          void loadOpenaiModels(true);
+          void loadAnthropicModels(true);
         }}
       />
 
@@ -934,6 +1149,7 @@ export function App() {
         conversations={conversations}
         isDark={isDark}
         onNewChat={() => handleNewChat()}
+        onOpenGallery={() => navigate({ to: '/gallery' })}
         onAddDatabase={() => setWizardOpen(true)}
         onSelectConnection={setActiveConnectionId}
         onSelectConversation={(id) => navigate({ to: '/t/$threadId', params: { threadId: id } })}

@@ -1,4 +1,4 @@
-export type LlmProviderId = 'gemini' | 'openrouter';
+export type LlmProviderId = 'gemini' | 'openrouter' | 'openai' | 'anthropic';
 export type DecisionProviderSelection = 'auto' | 'gemini' | 'openrouter' | 'none';
 
 export interface LlmModelOption {
@@ -55,6 +55,66 @@ export const CURATED_MODELS: LlmModelOption[] = [
     description: 'Balanced speed & reasoning',
     supportsTools: true,
   },
+  {
+    provider: 'openai',
+    id: 'gpt-5.2',
+    label: 'GPT-5.2',
+    description: 'Fast flagship OpenAI model with tool calling & reasoning',
+    badge: 'Recommended',
+    supportsTools: true,
+  },
+  {
+    provider: 'openai',
+    id: 'gpt-6.2-sol',
+    label: 'GPT-6.2 Sol',
+    description: 'Next-gen OpenAI model for complex SQL & analytics',
+    supportsTools: true,
+  },
+  {
+    provider: 'openai',
+    id: 'gpt-6.3-astra',
+    label: 'GPT-6.3 Astra',
+    description: 'Deep reasoning OpenAI flagship',
+    badge: 'Pro',
+    supportsTools: true,
+  },
+  {
+    provider: 'openai',
+    id: 'gpt-5-mini',
+    label: 'GPT-5 Mini',
+    description: 'Low-latency, cost-efficient SQL agent model',
+    supportsTools: true,
+  },
+  {
+    provider: 'anthropic',
+    id: 'claude-sonnet-5-5',
+    label: 'Claude Sonnet 5.5',
+    description: 'Fast, accurate SQL & tool calling',
+    badge: 'Recommended',
+    supportsTools: true,
+  },
+  {
+    provider: 'anthropic',
+    id: 'claude-opus-5-5',
+    label: 'Claude Opus 5.5',
+    description: 'Frontier Anthropic model for complex multi-join analytics',
+    badge: 'Pro',
+    supportsTools: true,
+  },
+  {
+    provider: 'anthropic',
+    id: 'claude-haiku-5-5',
+    label: 'Claude Haiku 5.5',
+    description: 'Ultra-fast lightweight Anthropic model',
+    supportsTools: true,
+  },
+  {
+    provider: 'anthropic',
+    id: 'claude-sonnet-4-6',
+    label: 'Claude Sonnet 4.6',
+    description: 'Balanced Anthropic model with reliable tool use',
+    supportsTools: true,
+  },
 ];
 
 export interface LlmRequest {
@@ -70,9 +130,13 @@ export interface LlmRequest {
 export interface StoredProviderSettings {
   encryptedGeminiKey?: string;
   encryptedOpenRouterKey?: string;
+  encryptedOpenaiKey?: string;
+  encryptedAnthropicKey?: string;
   defaultProvider?: LlmProviderId;
   defaultGeminiModel?: string;
   defaultOpenRouterModel?: string;
+  defaultOpenaiModel?: string;
+  defaultAnthropicModel?: string;
   decisionProvider?: DecisionProviderSelection;
   decisionGeminiModel?: string;
   decisionOpenRouterModel?: string;

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify';
 import { getSetting, setSetting } from '../db.js';
 import { env } from '../env.js';
 import { pingProvider, resolveProviderKeys } from '../llm/providers.js';
-import { CURATED_MODELS, type StoredProviderSettings } from '../llm/types.js';
+import { CURATED_MODELS, type LlmModelOption, type StoredProviderSettings } from '../llm/types.js';
 import { RefreshQuerySchema, TestLlmSchema, UpdateSettingsSchema } from '../schemas.js';
 import { encryptSecret, maskSecret } from '../vault.js';
 
@@ -10,7 +10,7 @@ const MODELS_CACHE_TTL_MS = 10 * 60_000;
 
 interface ModelsCacheEntry {
   fetchedAt: number;
-  models: Array<Record<string, unknown>>;
+  models: LlmModelOption[];
 }
 
 export async function registerSettingsRoutes(app: FastifyInstance) {
@@ -20,13 +20,19 @@ export async function registerSettingsRoutes(app: FastifyInstance) {
       defaultProvider: keys.defaultProvider,
       defaultGeminiModel: keys.defaultGeminiModel,
       defaultOpenRouterModel: keys.defaultOpenRouterModel,
+      defaultOpenaiModel: keys.defaultOpenaiModel,
+      defaultAnthropicModel: keys.defaultAnthropicModel,
       decisionProvider: keys.decisionProvider,
       decisionGeminiModel: keys.decisionGeminiModel,
       decisionOpenRouterModel: keys.decisionOpenRouterModel,
       hasGeminiKey: Boolean(keys.geminiKey),
       hasOpenRouterKey: Boolean(keys.openRouterKey),
+      hasOpenaiKey: Boolean(keys.openaiKey),
+      hasAnthropicKey: Boolean(keys.anthropicKey),
       geminiKeyHint: maskSecret(keys.geminiKey),
       openRouterKeyHint: maskSecret(keys.openRouterKey),
+      openaiKeyHint: maskSecret(keys.openaiKey),
+      anthropicKeyHint: maskSecret(keys.anthropicKey),
       models: CURATED_MODELS,
       sqlMaxRows: env.sqlMaxRows,
       sqlStatementTimeoutMs: env.sqlStatementTimeoutMs,
@@ -48,10 +54,23 @@ export async function registerSettingsRoutes(app: FastifyInstance) {
       next.encryptedOpenRouterKey = encryptSecret(body.openRouterApiKey.trim());
     }
 
+    if (body.clearOpenaiKey) delete next.encryptedOpenaiKey;
+    else if (body.openaiApiKey?.trim()) {
+      next.encryptedOpenaiKey = encryptSecret(body.openaiApiKey.trim());
+    }
+
+    if (body.clearAnthropicKey) delete next.encryptedAnthropicKey;
+    else if (body.anthropicApiKey?.trim()) {
+      next.encryptedAnthropicKey = encryptSecret(body.anthropicApiKey.trim());
+    }
+
     if (body.defaultProvider) next.defaultProvider = body.defaultProvider;
     if (body.defaultGeminiModel?.trim()) next.defaultGeminiModel = body.defaultGeminiModel.trim();
     if (body.defaultOpenRouterModel?.trim())
       next.defaultOpenRouterModel = body.defaultOpenRouterModel.trim();
+    if (body.defaultOpenaiModel?.trim()) next.defaultOpenaiModel = body.defaultOpenaiModel.trim();
+    if (body.defaultAnthropicModel?.trim())
+      next.defaultAnthropicModel = body.defaultAnthropicModel.trim();
     if (body.decisionProvider) next.decisionProvider = body.decisionProvider;
     if (body.decisionGeminiModel?.trim())
       next.decisionGeminiModel = body.decisionGeminiModel.trim();
@@ -65,13 +84,19 @@ export async function registerSettingsRoutes(app: FastifyInstance) {
       defaultProvider: keys.defaultProvider,
       defaultGeminiModel: keys.defaultGeminiModel,
       defaultOpenRouterModel: keys.defaultOpenRouterModel,
+      defaultOpenaiModel: keys.defaultOpenaiModel,
+      defaultAnthropicModel: keys.defaultAnthropicModel,
       decisionProvider: keys.decisionProvider,
       decisionGeminiModel: keys.decisionGeminiModel,
       decisionOpenRouterModel: keys.decisionOpenRouterModel,
       hasGeminiKey: Boolean(keys.geminiKey),
       hasOpenRouterKey: Boolean(keys.openRouterKey),
+      hasOpenaiKey: Boolean(keys.openaiKey),
+      hasAnthropicKey: Boolean(keys.anthropicKey),
       geminiKeyHint: maskSecret(keys.geminiKey),
       openRouterKeyHint: maskSecret(keys.openRouterKey),
+      openaiKeyHint: maskSecret(keys.openaiKey),
+      anthropicKeyHint: maskSecret(keys.anthropicKey),
     };
   });
 
@@ -235,6 +260,133 @@ export async function registerSettingsRoutes(app: FastifyInstance) {
       items.sort((a, b) => a.label.localeCompare(b.label));
       geminiModelsCache = { fetchedAt: now, models: items };
       return { models: items, cached: false, source: 'api' };
+    } catch (err) {
+      return {
+        models: fallback,
+        cached: false,
+        source: 'fallback',
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  // Live OpenAI models catalog
+  let openaiModelsCache: ModelsCacheEntry | null = null;
+  app.get('/api/models/openai', async (req, reply) => {
+    const { refresh } = RefreshQuerySchema.parse(req.query);
+    const now = Date.now();
+    if (!refresh && openaiModelsCache && now - openaiModelsCache.fetchedAt < MODELS_CACHE_TTL_MS) {
+      return { models: openaiModelsCache.models, cached: true, source: 'api' };
+    }
+
+    const keys = await resolveProviderKeys();
+    const fallback = CURATED_MODELS.filter((m) => m.provider === 'openai');
+    if (!keys.openaiKey) {
+      return {
+        models: fallback,
+        cached: false,
+        source: 'fallback',
+        reason: 'Add an OpenAI API key to load live models.',
+      };
+    }
+
+    try {
+      const res = await fetch('https://api.openai.com/v1/models', {
+        headers: { Authorization: `Bearer ${keys.openaiKey}` },
+      });
+      if (!res.ok) {
+        return reply.code(502).send({
+          error: `OpenAI API returned HTTP ${res.status}`,
+          models: fallback,
+          source: 'fallback',
+        });
+      }
+      const payload = (await res.json()) as { data?: Array<{ id: string }> };
+      const items = (payload.data ?? [])
+        .map((m) => m.id)
+        .filter(
+          (id) =>
+            /^(gpt-|o[134])/i.test(id) &&
+            !/(embedding|tts|whisper|dall-e|image|realtime|audio|transcribe|moderation|babbage|davinci)/i.test(
+              id,
+            ),
+        )
+        .map((id) => ({
+          provider: 'openai' as const,
+          id,
+          label: id,
+          description: `OpenAI model ${id}`,
+          supportsTools: true,
+        }))
+        .sort((a, b) => a.id.localeCompare(b.id));
+
+      const finalModels: LlmModelOption[] = items.length > 0 ? items : fallback;
+      openaiModelsCache = { fetchedAt: now, models: finalModels };
+      return { models: finalModels, cached: false, source: 'api' };
+    } catch (err) {
+      return {
+        models: fallback,
+        cached: false,
+        source: 'fallback',
+        reason: err instanceof Error ? err.message : String(err),
+      };
+    }
+  });
+
+  // Live Anthropic models catalog
+  let anthropicModelsCache: ModelsCacheEntry | null = null;
+  app.get('/api/models/anthropic', async (req, reply) => {
+    const { refresh } = RefreshQuerySchema.parse(req.query);
+    const now = Date.now();
+    if (
+      !refresh &&
+      anthropicModelsCache &&
+      now - anthropicModelsCache.fetchedAt < MODELS_CACHE_TTL_MS
+    ) {
+      return { models: anthropicModelsCache.models, cached: true, source: 'api' };
+    }
+
+    const keys = await resolveProviderKeys();
+    const fallback = CURATED_MODELS.filter((m) => m.provider === 'anthropic');
+    if (!keys.anthropicKey) {
+      return {
+        models: fallback,
+        cached: false,
+        source: 'fallback',
+        reason: 'Add an Anthropic API key to load live models.',
+      };
+    }
+
+    try {
+      const res = await fetch('https://api.anthropic.com/v1/models?limit=100', {
+        headers: {
+          'x-api-key': keys.anthropicKey,
+          'anthropic-version': '2023-06-01',
+        },
+      });
+      if (!res.ok) {
+        return reply.code(502).send({
+          error: `Anthropic API returned HTTP ${res.status}`,
+          models: fallback,
+          source: 'fallback',
+        });
+      }
+      const payload = (await res.json()) as {
+        data?: Array<{ id: string; display_name?: string }>;
+      };
+      const items = (payload.data ?? [])
+        .map((m) => ({
+          provider: 'anthropic' as const,
+          id: m.id,
+          label: m.display_name || m.id,
+          description: `Anthropic model ${m.id}`,
+          supportsTools: true,
+        }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+
+      const finalModels: LlmModelOption[] = items.length > 0 ? items : fallback;
+      anthropicModelsCache = { fetchedAt: now, models: finalModels };
+      return { models: finalModels, cached: false, source: 'api' };
     } catch (err) {
       return {
         models: fallback,

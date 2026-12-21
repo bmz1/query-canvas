@@ -10,6 +10,14 @@ export const PathRefSchema = z.object({
 });
 export type PathRef = z.infer<typeof PathRefSchema>;
 
+// A2UI v1.0 client-side function expression ("@call")
+export const CallRefSchema = z.object({
+  '@call': z.string().min(1),
+  args: z.union([z.record(z.string(), z.unknown()), z.array(z.unknown())]).optional(),
+});
+
+export const VisibilityExprSchema = z.union([z.boolean(), PathRefSchema, CallRefSchema]);
+
 export const DynamicStringSchema = z.union([z.string(), PathRefSchema]);
 export const DynamicNumberSchema = z.union([z.number(), PathRefSchema]);
 export const DynamicBooleanSchema = z.union([z.boolean(), PathRefSchema]);
@@ -66,6 +74,7 @@ export const FilterOptionSchema = z.object({
 // Flat A2UI component definitions (referencing children by ID)
 const BaseComponentSchema = z.object({
   id: z.string().min(1),
+  visible: VisibilityExprSchema.optional(),
 });
 
 export const ColumnComponentSchema = BaseComponentSchema.extend({
@@ -388,6 +397,74 @@ export const CodeBlockComponentSchema = BaseComponentSchema.extend({
   code: DynamicStringSchema,
 });
 
+export const HeatmapComponentSchema = BaseComponentSchema.extend({
+  component: z.literal('Heatmap'),
+  title: DynamicStringSchema.optional(),
+  subtitle: DynamicStringSchema.optional(),
+  dataPath: z.string().min(1),
+  rowKey: z.string().min(1),
+  colKey: z.string().min(1),
+  valueKey: z.string().min(1),
+  valueFormat: ValueFormatSchema.optional(),
+});
+
+export const FunnelComponentSchema = BaseComponentSchema.extend({
+  component: z.literal('Funnel'),
+  title: DynamicStringSchema.optional(),
+  subtitle: DynamicStringSchema.optional(),
+  dataPath: z.string().min(1),
+  stageKey: z.string().min(1),
+  valueKey: z.string().min(1),
+  valueFormat: ValueFormatSchema.optional(),
+  showConversion: z.boolean().optional(),
+});
+
+export const PivotTableComponentSchema = BaseComponentSchema.extend({
+  component: z.literal('PivotTable'),
+  title: DynamicStringSchema.optional(),
+  subtitle: DynamicStringSchema.optional(),
+  dataPath: z.string().min(1),
+  rowKey: z.string().min(1),
+  colKey: z.string().min(1),
+  valueKey: z.string().min(1),
+  agg: z.enum(['sum', 'avg', 'count']).optional(),
+  valueFormat: ValueFormatSchema.optional(),
+  showTotals: z.boolean().optional(),
+});
+
+export const TreemapComponentSchema = BaseComponentSchema.extend({
+  component: z.literal('Treemap'),
+  title: DynamicStringSchema.optional(),
+  subtitle: DynamicStringSchema.optional(),
+  dataPath: z.string().min(1),
+  labelKey: z.string().min(1),
+  valueKey: z.string().min(1),
+  valueFormat: ValueFormatSchema.optional(),
+  height: z.number().int().min(180).max(520).optional(),
+});
+
+export const HistogramComponentSchema = BaseComponentSchema.extend({
+  component: z.literal('Histogram'),
+  title: DynamicStringSchema.optional(),
+  subtitle: DynamicStringSchema.optional(),
+  dataPath: z.string().min(1),
+  valueKey: z.string().min(1),
+  bins: z.number().int().min(4).max(30).optional(),
+  valueFormat: ValueFormatSchema.optional(),
+  height: z.number().int().min(180).max(520).optional(),
+});
+
+export const MetricComparisonComponentSchema = BaseComponentSchema.extend({
+  component: z.literal('MetricComparison'),
+  label: DynamicStringSchema,
+  currentLabel: DynamicStringSchema.optional(),
+  currentValue: z.union([z.number(), PathRefSchema]),
+  previousLabel: DynamicStringSchema.optional(),
+  previousValue: z.union([z.number(), PathRefSchema]),
+  format: ValueFormatSchema.optional(),
+  currency: z.string().optional(),
+});
+
 export const A2uiComponentSchema = z.discriminatedUnion('component', [
   ColumnComponentSchema,
   RowComponentSchema,
@@ -419,6 +496,12 @@ export const A2uiComponentSchema = z.discriminatedUnion('component', [
   CardGridComponentSchema,
   TimelineComponentSchema,
   CodeBlockComponentSchema,
+  HeatmapComponentSchema,
+  FunnelComponentSchema,
+  PivotTableComponentSchema,
+  TreemapComponentSchema,
+  HistogramComponentSchema,
+  MetricComparisonComponentSchema,
 ]);
 export type A2uiComponent = z.infer<typeof A2uiComponentSchema>;
 
@@ -476,6 +559,18 @@ export const A2uiClientActionSchema = z.object({
   }),
 });
 export type A2uiClientAction = z.infer<typeof A2uiClientActionSchema>;
+
+// A2UI v1.0 Bidirectional RPC ("callAgentFunction" / "agentFunctionResponse")
+export const A2uiAllowedCallerSchema = z.enum(['rendererOnly', 'agentOnly', 'rendererOrAgent']);
+export type A2uiAllowedCaller = z.infer<typeof A2uiAllowedCallerSchema>;
+
+export const A2uiRpcRequestSchema = z.object({
+  version: z.literal(A2UI_PROTOCOL_VERSION).default(A2UI_PROTOCOL_VERSION),
+  functionName: z.string().min(1),
+  args: z.record(z.string(), z.unknown()).default({}),
+  caller: z.enum(['renderer', 'agent']).default('renderer'),
+});
+export type A2uiRpcRequest = z.infer<typeof A2uiRpcRequestSchema>;
 
 // Helper surface snapshot stored in Postgres & React state
 export interface A2uiSurfaceSnapshot {

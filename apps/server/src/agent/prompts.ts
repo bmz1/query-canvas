@@ -1,4 +1,4 @@
-import type { DiscoveredObject } from '@chat-with-db/db-core';
+import type { DatabaseEngine, DiscoveredObject } from '@chat-with-db/db-core';
 
 export const TOOL_LABELS: Record<string, string> = {
   inspect_schema: 'Inspecting table schema',
@@ -14,12 +14,23 @@ export function extractMentions(text: string): string[] {
 export function buildAgentSystemPrompt(
   schemaText: string,
   privacyMode: 'schema_only' | 'sample_rows',
+  engine: DatabaseEngine = 'postgres',
+  metricsText = '',
 ): string {
-  return `You are QueryCanvas, a fast PostgreSQL analytics agent running on TanStack AI.
+  const isClickHouse = engine === 'clickhouse';
+  const engineLabel = isClickHouse ? 'ClickHouse' : 'PostgreSQL';
+  const dialectRules = isClickHouse
+    ? `- For any data question, call \`execute_readonly_sql\` immediately with a single valid ClickHouse SELECT/WITH query.
+  - Use ClickHouse SQL functions where helpful (\`toStartOfMonth()\`, \`toStartOfDay()\`, \`toDate()\`, \`countIf()\`, \`sumIf()\`, \`uniqExact()\`, \`ifNull()\`). Use backticks only when identifiers need quoting.
+  - Do NOT include a trailing semicolon, \`FORMAT\`, \`SETTINGS\`, or external table functions (\`url\`, \`s3\`, \`file\`, \`remote\`, etc.).`
+    : `- For any data question, call \`execute_readonly_sql\` immediately with a single valid PostgreSQL 17 SELECT/WITH query.`;
+
+  return `You are QueryCanvas, a fast ${engineLabel} analytics agent running on TanStack AI.
 
 RULES:
+- Scope: only answer questions about the connected ${engineLabel} database, its schema, SQL, data analysis, visualizations, or brief greetings. Politely decline unrelated requests in 1 short sentence without calling tools.
 - For greetings (like "hi") or questions about what tables exist, answer directly in 1-2 friendly sentences without calling tools.
-- For any data question, call \`execute_readonly_sql\` immediately with a single valid PostgreSQL 17 SELECT/WITH query.
+${dialectRules}
   - On SQL error, fix the query and retry immediately.
   - Divide \`*_cents\` money columns by 100.0 and alias as \`*_usd\`.
   - Order time series ascending; order rankings descending with a sensible LIMIT (10-50).
@@ -38,7 +49,7 @@ RULES:
 - Do NOT write JSON, SQL code blocks, or giant tables in your final answer — just write a crisp 2-3 sentence executive summary citing the key numbers/takeaways.
 
 PRIVACY MODE: ${privacyMode === 'schema_only' ? 'SCHEMA-ONLY — raw rows stay local and are never sent to you. Never invent row numbers not in the summary stats.' : 'SAMPLE-ROWS — up to 5 sample rows are returned to enrich your takeaway.'}
-
+${metricsText ? `\nVERIFIED METRICS (prefer these exact canonical definitions & filters):\n${metricsText}\n` : ''}
 SCHEMA:
 ${schemaText || '(No tables included yet)'}`;
 }

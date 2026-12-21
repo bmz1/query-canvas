@@ -2,7 +2,11 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildDeterministicSurface,
+  computePeriodDelta,
+  evaluateCall,
+  evaluateCondition,
   formatValue,
+  recomputeChartRows,
   resolvePointer,
   setPointer,
   validateSurfaceGraph,
@@ -322,6 +326,202 @@ describe('buildDeterministicSurface', () => {
     assert.doesNotThrow(() =>
       A2uiComponentSchema.parse({ ...chart, chartType: 'stacked_horizontal_bar' }),
     );
+    assert.equal(validateSurfaceGraph(result.components, 'root').ok, true);
+  });
+
+  it('recomputes aggregated and pivoted chartRows on live refresh (with or without chartSource)', () => {
+    const aggSurface = buildDeterministicSurface({
+      surfaceId: 'surf_agg_refresh',
+      title: 'Daily Revenue',
+      sql: 'SELECT metric_date, gross_revenue_usd FROM daily_revenue_metrics',
+      executionMs: 4,
+      rowCount: 3,
+      truncated: false,
+      tables: ['daily_revenue_metrics'],
+      columns: [
+        {
+          name: 'metric_date',
+          semanticType: 'date',
+          format: 'date',
+          nullCount: 0,
+          distinctCount: 2,
+        },
+        {
+          name: 'gross_revenue_usd',
+          semanticType: 'number',
+          format: 'currency',
+          nullCount: 0,
+          distinctCount: 3,
+          sum: 350,
+          avg: 116.67,
+        },
+      ],
+      rows: [
+        { metric_date: '2026-01-01', gross_revenue_usd: 100 },
+        { metric_date: '2026-01-01', gross_revenue_usd: 50 },
+        { metric_date: '2026-01-02', gross_revenue_usd: 200 },
+      ],
+      chartHint: 'line',
+      viewMode: 'chart_only',
+    });
+
+    const refreshedAgg = recomputeChartRows(aggSurface.components, aggSurface.dataModel, [
+      { metric_date: '2026-01-02', gross_revenue_usd: 300 },
+      { metric_date: '2026-01-01', gross_revenue_usd: 120 },
+      { metric_date: '2026-01-01', gross_revenue_usd: 80 },
+    ]);
+    assert.ok(refreshedAgg);
+    assert.deepEqual(refreshedAgg.chartRows, [
+      { metric_date: '2026-01-01', gross_revenue_usd: 200 },
+      { metric_date: '2026-01-02', gross_revenue_usd: 300 },
+    ]);
+
+    const stackedSurface = buildDeterministicSurface({
+      surfaceId: 'surf_pivot_refresh',
+      title: 'Monthly Revenue by Region',
+      sql: 'SELECT month, region, revenue_usd FROM rev_by_region',
+      executionMs: 5,
+      rowCount: 4,
+      truncated: false,
+      tables: ['rev_by_region'],
+      columns: [
+        { name: 'month', semanticType: 'date', format: 'date', nullCount: 0, distinctCount: 2 },
+        { name: 'region', semanticType: 'string', format: 'badge', nullCount: 0, distinctCount: 2 },
+        {
+          name: 'revenue_usd',
+          semanticType: 'number',
+          format: 'currency',
+          nullCount: 0,
+          distinctCount: 4,
+          sum: 9000,
+          avg: 2250,
+        },
+      ],
+      rows: [
+        { month: '2026-10-01', region: 'EMEA', revenue_usd: 3000 },
+        { month: '2026-10-01', region: 'NA', revenue_usd: 1500 },
+        { month: '2026-11-01', region: 'EMEA', revenue_usd: 2500 },
+        { month: '2026-11-01', region: 'NA', revenue_usd: 2000 },
+      ],
+      chartHint: 'stacked_bar',
+      includeBlocks: ['chart'],
+    });
+
+    // Simulate legacy persisted surface without chartSource metadata
+    const legacyDataModel = {
+      ...stackedSurface.dataModel,
+      query: { rows: (stackedSurface.dataModel.query as { rows: unknown[] }).rows },
+    };
+    const refreshedPivot = recomputeChartRows(stackedSurface.components, legacyDataModel, [
+      { month: '2026-11-01', region: 'EMEA', revenue_usd: 5000 },
+      { month: '2026-11-01', region: 'NA', revenue_usd: 2200 },
+      { month: '2026-10-01', region: 'EMEA', revenue_usd: 3100 },
+      { month: '2026-10-01', region: 'NA', revenue_usd: 1600 },
+    ]);
+    assert.ok(refreshedPivot);
+    assert.equal(refreshedPivot.chartRows.length, 2);
+    assert.equal(refreshedPivot.chartRows[0]!.month, '2026-10-01');
+    assert.equal(refreshedPivot.chartRows[0]!.EMEA, 3100);
+    assert.equal(refreshedPivot.chartRows[1]!.EMEA, 5000);
+  });
+
+  it('evaluates @call expressions, visibility conditions, and auto KPI period deltas', () => {
+    const model = {
+      filters: { region: 'EMEA', min: 100 },
+      query: {
+        rows: [
+          { month: '2026-08', region: 'EMEA', rev: 200 },
+          { month: '2026-09', region: 'NA', rev: 50 },
+          { month: '2026-10', region: 'EMEA', rev: 300 },
+        ],
+      },
+    };
+    assert.equal(
+      evaluateCondition({ '@call': 'eq', args: [{ '@path': '/filters/region' }, 'EMEA'] }, model),
+      true,
+    );
+    assert.equal(
+      evaluateCondition({ '@call': 'gt', args: [{ '@path': '/filters/min' }, 500] }, model),
+      false,
+    );
+    const filtered = evaluateCall(
+      {
+        '@call': 'filter',
+        args: { rows: { '@path': '/query/rows' }, key: 'region', op: 'eq', value: 'EMEA' },
+      },
+      model,
+    ) as Array<Record<string, unknown>>;
+    assert.equal(filtered.length, 2);
+    assert.equal(
+      evaluateCall({ '@call': 'sum', args: { rows: filtered, key: 'rev' } }, model),
+      500,
+    );
+
+    const delta = computePeriodDelta(
+      [
+        { d: '2026-01', v: 100 },
+        { d: '2026-02', v: 100 },
+        { d: '2026-03', v: 100 },
+        { d: '2026-04', v: 150 },
+        { d: '2026-05', v: 150 },
+        { d: '2026-06', v: 150 },
+      ],
+      'd',
+      'v',
+    );
+    assert.deepEqual(delta, { delta: '+50.0%', deltaLabel: 'vs prior half', trend: 'up' });
+  });
+
+  it('emits valid Heatmap, Funnel, PivotTable, Treemap, Histogram, and MetricComparison blocks', () => {
+    const result = buildDeterministicSurface({
+      surfaceId: 'surf_analytical',
+      title: 'Revenue Analysis',
+      sql: 'SELECT month, region, revenue_usd FROM rev',
+      executionMs: 8,
+      rowCount: 4,
+      truncated: false,
+      stats: { rowsRead: 12400, bytesRead: 2048000, elapsedSec: 0.008 },
+      tables: ['rev'],
+      columns: [
+        { name: 'month', semanticType: 'date', format: 'date', nullCount: 0, distinctCount: 2 },
+        { name: 'region', semanticType: 'string', format: 'badge', nullCount: 0, distinctCount: 2 },
+        {
+          name: 'revenue_usd',
+          semanticType: 'number',
+          format: 'currency',
+          nullCount: 0,
+          distinctCount: 4,
+          sum: 1000,
+          avg: 250,
+        },
+      ],
+      rows: [
+        { month: '2026-01-01', region: 'EMEA', revenue_usd: 100 },
+        { month: '2026-01-01', region: 'NA', revenue_usd: 200 },
+        { month: '2026-02-01', region: 'EMEA', revenue_usd: 300 },
+        { month: '2026-02-01', region: 'NA', revenue_usd: 400 },
+      ],
+      includeBlocks: ['kpi', 'heatmap', 'funnel', 'pivot', 'treemap', 'histogram', 'comparison'],
+    });
+    for (const c of result.components) {
+      assert.doesNotThrow(() => A2uiComponentSchema.parse(c));
+    }
+    const kpi = result.components.find((c) => c.id === 'kpi_sum');
+    assert.ok(kpi && kpi.component === 'KpiCard' && kpi.trend === 'up');
+    for (const type of [
+      'Heatmap',
+      'Funnel',
+      'PivotTable',
+      'Treemap',
+      'Histogram',
+      'MetricComparison',
+    ]) {
+      assert.equal(
+        result.components.some((c) => c.component === type),
+        true,
+        `Expected ${type}`,
+      );
+    }
     assert.equal(validateSurfaceGraph(result.components, 'root').ok, true);
   });
 });

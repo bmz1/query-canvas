@@ -11,17 +11,23 @@ export const ConnectionFilterQuerySchema = z.object({ connectionId: z.string().o
 
 // ── Settings & LLM Providers ─────────────────────────────────────────────────
 
-export const ProviderSchema = z.enum(['gemini', 'openrouter']);
+export const ProviderSchema = z.enum(['gemini', 'openrouter', 'openai', 'anthropic']);
 export const DecisionProviderSchema = z.enum(['auto', 'gemini', 'openrouter', 'none']);
 
 export const UpdateSettingsSchema = z.object({
   geminiApiKey: z.string().optional(),
   openRouterApiKey: z.string().optional(),
+  openaiApiKey: z.string().optional(),
+  anthropicApiKey: z.string().optional(),
   clearGeminiKey: z.boolean().optional(),
   clearOpenRouterKey: z.boolean().optional(),
+  clearOpenaiKey: z.boolean().optional(),
+  clearAnthropicKey: z.boolean().optional(),
   defaultProvider: ProviderSchema.optional(),
   defaultGeminiModel: z.string().optional(),
   defaultOpenRouterModel: z.string().optional(),
+  defaultOpenaiModel: z.string().optional(),
+  defaultAnthropicModel: z.string().optional(),
   decisionProvider: DecisionProviderSchema.optional(),
   decisionGeminiModel: z.string().optional(),
   decisionOpenRouterModel: z.string().optional(),
@@ -34,6 +40,7 @@ export const TestLlmSchema = z.object({
 
 // ── Connections & Schema Discovery ───────────────────────────────────────────
 
+export const DatabaseEngineSchema = z.enum(['postgres', 'clickhouse']);
 export const SslModeSchema = z.enum(['disable', 'require', 'verify-full']);
 export const PrivacyModeSchema = z.enum(['schema_only', 'sample_rows']);
 
@@ -43,12 +50,13 @@ export const ParseUriSchema = z.object({
 
 export const ConnectionInputSchema = z.object({
   name: z.string().min(1).max(80),
+  engine: DatabaseEngineSchema.default('postgres'),
   color: z
     .string()
     .regex(/^#[0-9a-fA-F]{6}$/)
     .default('#6366f1'),
   host: z.string().min(1),
-  port: z.coerce.number().int().min(1).max(65535).default(5432),
+  port: z.coerce.number().int().min(1).max(65535).optional(),
   database: z.string().min(1),
   username: z.string().min(1),
   password: z.string().default(''),
@@ -59,6 +67,7 @@ export const ConnectionInputSchema = z.object({
 
 export const TestConnectionSchema = z.object({
   connectionId: z.string().optional(),
+  engine: DatabaseEngineSchema.optional(),
   host: z.string().optional(),
   port: z.coerce.number().int().optional(),
   database: z.string().optional(),
@@ -139,6 +148,7 @@ export function sanitizeConnection(row: StoredConnectionRow, tableCount?: number
   return {
     id: row.id,
     name: row.name,
+    engine: row.engine ?? 'postgres',
     color: row.color,
     host: row.host,
     port: row.port,

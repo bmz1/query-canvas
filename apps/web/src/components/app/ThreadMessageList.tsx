@@ -3,6 +3,7 @@ import type { A2uiClientAction } from '@chat-with-db/a2ui-catalog';
 import type { ChatMessage, SurfaceRecord } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { A2uiSurfaceSkeleton, A2uiSurfaceView } from '../a2ui/A2uiSurfaceRenderer';
+import type { EditableChartType } from '../a2ui/ChartControls';
 import { ChainOfThought } from '../ai-elements/chain-of-thought';
 import {
   Conversation,
@@ -24,7 +25,7 @@ interface ThreadMessageListProps {
   streamingMsgKey: string | null;
   isCanvasOpen: boolean;
   activeDrawerSurfaceId?: string | null;
-  refreshingSurfaceId: string | null;
+  refreshingSurfaceIds: Set<string>;
   copiedId: string | null;
   onCopyMessage: (id: string, text: string) => void;
   onSelectDrawerSurface: (surfaceId: string) => void;
@@ -35,6 +36,17 @@ interface ThreadMessageListProps {
   onOpenInCanvas: (surface: SurfaceRecord) => void;
   onInspectJson: (surface: SurfaceRecord) => void;
   onOpenSqlEditor: (sql: string) => void;
+  onUpdateChartSpec?: (
+    surfaceId: string,
+    componentId: string,
+    patch: {
+      chartType?: EditableChartType;
+      title?: string;
+      showLegend?: boolean;
+      topN?: number | null;
+      asTable?: boolean;
+    },
+  ) => void;
 }
 
 export function ThreadMessageList({
@@ -44,7 +56,7 @@ export function ThreadMessageList({
   streamingMsgKey,
   isCanvasOpen,
   activeDrawerSurfaceId,
-  refreshingSurfaceId,
+  refreshingSurfaceIds,
   copiedId,
   onCopyMessage,
   onSelectDrawerSurface,
@@ -55,6 +67,7 @@ export function ThreadMessageList({
   onOpenInCanvas,
   onInspectJson,
   onOpenSqlEditor,
+  onUpdateChartSpec,
 }: ThreadMessageListProps) {
   return (
     <Conversation>
@@ -166,10 +179,11 @@ export function ThreadMessageList({
                       onFollowUp={onFollowUp}
                       onTogglePin={onTogglePin}
                       onRefresh={onRefresh}
-                      isRefreshing={refreshingSurfaceId === attachedSurface.surfaceId}
+                      isRefreshing={refreshingSurfaceIds.has(attachedSurface.surfaceId)}
                       onOpenInCanvas={onOpenInCanvas}
                       onInspectJson={onInspectJson}
                       onOpenSqlEditor={onOpenSqlEditor}
+                      onUpdateChartSpec={onUpdateChartSpec}
                     />
                   </div>
                 ))}

@@ -33,19 +33,25 @@ export const env = {
   encryptionKey: resolveEncryptionKey(),
   geminiApiKey: process.env.GEMINI_API_KEY?.trim() || '',
   openRouterApiKey: process.env.OPENROUTER_API_KEY?.trim() || '',
-  defaultProvider: (process.env.DEFAULT_PROVIDER === 'gemini' ? 'gemini' : 'openrouter') as
-    | 'gemini'
-    | 'openrouter',
+  openaiApiKey: process.env.OPENAI_API_KEY?.trim() || '',
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() || '',
+  defaultProvider: (['gemini', 'openrouter', 'openai', 'anthropic'].includes(
+    process.env.DEFAULT_PROVIDER || '',
+  )
+    ? process.env.DEFAULT_PROVIDER
+    : 'openrouter') as 'gemini' | 'openrouter' | 'openai' | 'anthropic',
   defaultGeminiModel: process.env.DEFAULT_GEMINI_MODEL || 'gemini-3-flash-preview',
   defaultOpenRouterModel:
     process.env.DEFAULT_OPENROUTER_MODEL || 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free',
+  defaultOpenaiModel: process.env.DEFAULT_OPENAI_MODEL || 'gpt-5.2',
+  defaultAnthropicModel: process.env.DEFAULT_ANTHROPIC_MODEL || 'claude-sonnet-5-5',
   decisionProvider: (['auto', 'gemini', 'openrouter', 'none'].includes(
     process.env.DECISION_PROVIDER || '',
   )
     ? process.env.DECISION_PROVIDER
     : 'auto') as 'auto' | 'gemini' | 'openrouter' | 'none',
   decisionGeminiModel: process.env.DECISION_GEMINI_MODEL || 'gemini-decision-2',
-  decisionOpenRouterModel: process.env.DECISION_OPENROUTER_MODEL || 'typesafe/jev-latest',
+  decisionOpenRouterModel: process.env.DECISION_OPENROUTER_MODEL || 'typesafe/jev-1.16',
   sqlStatementTimeoutMs: Number(process.env.SQL_STATEMENT_TIMEOUT_MS || '10000'),
   sqlMaxRows: Number(process.env.SQL_MAX_ROWS || '1000'),
 };

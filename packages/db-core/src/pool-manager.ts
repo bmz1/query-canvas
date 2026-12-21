@@ -1,10 +1,16 @@
 import pg from 'pg';
 import type { QueryColumnMeta } from '@chat-with-db/a2ui-catalog';
+import {
+  discoverClickHouseSchema,
+  executeClickHouseReadOnlyQuery,
+  testClickHouseConnection,
+} from './clickhouse.js';
 import { auditPrivileges, discoverSchema } from './introspector.js';
 import { validateReadOnlySql } from './sql-guard.js';
 import { normalizeRowsAndStats } from './stats.js';
 import {
   quoteIdent,
+  type DatabaseConnectionConfig,
   type DiscoveredSchema,
   type PostgresConnectionConfig,
   type PrivilegeAudit,
@@ -20,6 +26,11 @@ export interface QueryExecutionResult {
   truncated: boolean;
   executionMs: number;
   tables: string[];
+  stats?: {
+    rowsRead?: number;
+    bytesRead?: number;
+    elapsedSec?: number;
+  };
 }
 
 export interface ConnectionTestResult {
@@ -78,6 +89,15 @@ export async function testPostgresConnection(
   }
 }
 
+export function testDatabaseConnection(
+  cfg: DatabaseConnectionConfig,
+): Promise<ConnectionTestResult> {
+  if (cfg.engine === 'clickhouse') {
+    return testClickHouseConnection(cfg);
+  }
+  return testPostgresConnection(cfg);
+}
+
 export class ConnectionPoolManager {
   private pools = new Map<string, pg.Pool>();
 
@@ -105,9 +125,12 @@ export class ConnectionPoolManager {
 
   async discover(
     connectionId: string,
-    cfg: PostgresConnectionConfig,
+    cfg: DatabaseConnectionConfig,
     options?: { profileSamples?: boolean },
   ): Promise<{ schema: DiscoveredSchema; audit: PrivilegeAudit }> {
+    if (cfg.engine === 'clickhouse') {
+      return discoverClickHouseSchema(cfg, options);
+    }
     const pool = this.getPool(connectionId, cfg);
     const client = await pool.connect();
     try {
@@ -126,10 +149,13 @@ export class ConnectionPoolManager {
 
   async executeReadOnlyQuery(
     connectionId: string,
-    cfg: PostgresConnectionConfig,
+    cfg: DatabaseConnectionConfig,
     rawSql: string,
     options: { maxRows?: number; timeoutMs?: number } = {},
   ): Promise<QueryExecutionResult> {
+    if (cfg.engine === 'clickhouse') {
+      return executeClickHouseReadOnlyQuery(cfg, rawSql, options);
+    }
     const maxRows = options.maxRows ?? 1000;
     const timeoutMs = options.timeoutMs ?? 10_000;
     const check = validateReadOnlySql(rawSql, maxRows);
@@ -173,13 +199,14 @@ export class ConnectionPoolManager {
 
   async previewTable(
     connectionId: string,
-    cfg: PostgresConnectionConfig,
+    cfg: DatabaseConnectionConfig,
     schemaName: string,
     tableName: string,
     limit = 20,
   ): Promise<QueryExecutionResult> {
     const safeLimit = Math.max(1, Math.min(limit, 100));
-    const sql = `SELECT * FROM ${quoteIdent(schemaName)}.${quoteIdent(tableName)} LIMIT ${safeLimit}`;
+    const engine = cfg.engine ?? 'postgres';
+    const sql = `SELECT * FROM ${quoteIdent(schemaName, engine)}.${quoteIdent(tableName, engine)} LIMIT ${safeLimit}`;
     return this.executeReadOnlyQuery(connectionId, cfg, sql, {
       maxRows: safeLimit,
       timeoutMs: 5000,

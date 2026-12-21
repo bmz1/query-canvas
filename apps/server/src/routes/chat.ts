@@ -4,7 +4,7 @@ import type { ConnectionPoolManager } from '@chat-with-db/db-core';
 import { runChatTurn } from '../agent/orchestrator.js';
 import { appDb, getConnectionById, type StoredConnectionRow } from '../db.js';
 import { env } from '../env.js';
-import { resolveProviderKeys } from '../llm/providers.js';
+import { getDefaultModelForProvider, resolveProviderKeys } from '../llm/providers.js';
 import type { LlmProviderId } from '../llm/types.js';
 import { ChatStreamSchema, ConversationIdParamSchema } from '../schemas.js';
 
@@ -87,10 +87,7 @@ export async function registerChatRoutes(app: FastifyInstance, poolManager: Conn
 
     const keys = await resolveProviderKeys();
     const provider = body.provider ?? ctx.conv.model_provider ?? keys.defaultProvider;
-    const model =
-      body.model ??
-      ctx.conv.model_name ??
-      (provider === 'gemini' ? keys.defaultGeminiModel : keys.defaultOpenRouterModel);
+    const model = body.model ?? ctx.conv.model_name ?? getDefaultModelForProvider(provider, keys);
 
     await streamChatTurn({
       req,

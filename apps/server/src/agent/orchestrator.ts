@@ -1,16 +1,29 @@
 import crypto from 'node:crypto';
 import { chat, maxIterations, type ModelMessage } from '@tanstack/ai';
 import { ANALYTICS_CATALOG_ID } from '@chat-with-db/a2ui-catalog';
-import { serializeSchemaForLlm, type ConnectionPoolManager } from '@chat-with-db/db-core';
-import { appDb, loadStoredSchema, type StoredConnectionRow } from '../db.js';
+import {
+  normalizeRowsAndStats,
+  serializeSchemaForLlm,
+  type ConnectionPoolManager,
+  type QueryExecutionResult,
+} from '@chat-with-db/db-core';
+import {
+  appDb,
+  loadSemanticMetrics,
+  loadStoredSchema,
+  serializeMetricsForLlm,
+  type StoredConnectionRow,
+} from '../db.js';
 import { createTextAdapter } from '../llm/providers.js';
 import type { LlmProviderId } from '../llm/types.js';
+import { resolveSurfacePresentation } from './block-resolver.js';
 import {
   TOOL_LABELS,
   buildAgentSystemPrompt,
   buildSchemaAwareStarters,
   extractMentions,
 } from './prompts.js';
+import { routeIncomingQuery, type QueryRoute } from './query-router.js';
 import {
   buildAndEmitDeterministicSurface,
   createAgentTools,
@@ -43,6 +56,101 @@ function unwrapNarrativeText(raw: string): string {
     // Keep original text if not valid JSON
   }
   return raw;
+}
+
+interface StoredSurfaceRow {
+  surface_id: string;
+  title: string | null;
+  sql_text: string | null;
+  data_model_json: Record<string, unknown>;
+}
+
+function getPreviousSurfaceRows(surface: StoredSurfaceRow | null): Record<string, unknown>[] {
+  if (!surface) return [];
+  const query = surface.data_model_json?.query as { rows?: unknown } | undefined;
+  return Array.isArray(query?.rows) ? (query.rows as Record<string, unknown>[]) : [];
+}
+
+function getPreviousSurfaceColumns(rows: Record<string, unknown>[]): string[] {
+  return rows.length > 0 ? Object.keys(rows[0] ?? {}) : [];
+}
+
+function buildRouteLabel(route: QueryRoute): string {
+  switch (route) {
+    case 'greeting':
+      return 'Routed directly (greeting)';
+    case 'schema_question':
+      return 'Routed to schema answer';
+    case 'restyle_last_surface':
+      return 'Restyling previous result';
+    case 'off_topic':
+      return 'Blocked (off-topic)';
+    case 'sql_analytics':
+      return 'Routed to SQL agent';
+  }
+}
+
+async function persistAndFinishTurn(params: {
+  conversationId: string;
+  userPrompt: string;
+  userMessageId: string;
+  assistantNarrative: string;
+  steps: AgentStepEvent[];
+  renderedSurface: AgentToolState['renderedSurface'];
+  emitter: StreamEmitter;
+}) {
+  const {
+    conversationId,
+    userPrompt,
+    userMessageId,
+    assistantNarrative,
+    steps,
+    renderedSurface,
+    emitter,
+  } = params;
+
+  const assistantMsgId = `msg_${crypto.randomUUID()}`;
+  await appDb.query(
+    `INSERT INTO messages (id, conversation_id, role, content_markdown, agent_steps_json)
+     VALUES ($1, $2, 'assistant', $3, $4::jsonb)`,
+    [assistantMsgId, conversationId, assistantNarrative, JSON.stringify(steps)],
+  );
+
+  if (renderedSurface) {
+    await appDb.query(
+      `INSERT INTO a2ui_surfaces (
+         id, surface_id, conversation_id, message_id, catalog_id, root_id, title,
+         components_json, data_model_json, messages_json, sql_text
+       ) VALUES ($1,$2,$3,$4,$5,'root',$6,$7::jsonb,$8::jsonb,$9::jsonb,$10)
+       ON CONFLICT (surface_id) DO UPDATE SET
+         title = EXCLUDED.title,
+         components_json = EXCLUDED.components_json,
+         data_model_json = EXCLUDED.data_model_json,
+         messages_json = EXCLUDED.messages_json,
+         sql_text = EXCLUDED.sql_text,
+         updated_at = NOW()`,
+      [
+        `srow_${crypto.randomUUID()}`,
+        renderedSurface.surfaceId,
+        conversationId,
+        assistantMsgId,
+        ANALYTICS_CATALOG_ID,
+        renderedSurface.title,
+        JSON.stringify(renderedSurface.components),
+        JSON.stringify(renderedSurface.dataModel),
+        JSON.stringify(renderedSurface.messages),
+        renderedSurface.sqlText,
+      ],
+    );
+  }
+
+  await touchConversationTitle(conversationId, userPrompt, renderedSurface?.title);
+  emitter.send('done', {
+    messageId: assistantMsgId,
+    userMessageId,
+    surfaceId: renderedSurface?.surfaceId,
+    contentMarkdown: assistantNarrative,
+  });
 }
 
 /**
@@ -104,6 +212,8 @@ export async function runChatTurn(params: {
   const s1Start = performance.now();
   pushStep({ id: 'schema', label: 'Loading discovered schema', status: 'running' });
   const objects = await loadStoredSchema(connection.id);
+  const semanticMetrics = await loadSemanticMetrics(connection.id);
+  const metricsText = serializeMetricsForLlm(semanticMetrics);
   const { text: schemaText, selectedTables } = serializeSchemaForLlm(
     objects,
     userPrompt,
@@ -123,6 +233,162 @@ export async function runChatTurn(params: {
     lastQueryId: null,
     renderedSurface: null,
   };
+
+  // Front-door query router (Gemini Decision / TypeSafe Jev) with conservative fallback to full SQL loop
+  const lastSurfaceRes = await appDb.query<StoredSurfaceRow>(
+    `SELECT surface_id, title, sql_text, data_model_json
+     FROM a2ui_surfaces
+     WHERE conversation_id = $1
+     ORDER BY created_at DESC LIMIT 1`,
+    [conversationId],
+  );
+  const lastSurface = lastSurfaceRes.rows[0] ?? null;
+  const previousRows = getPreviousSurfaceRows(lastSurface);
+  const previousColumns = getPreviousSurfaceColumns(previousRows);
+  const routeStart = performance.now();
+  const routing = await routeIncomingQuery({
+    userPrompt,
+    hasPreviousSurface: Boolean(lastSurface?.sql_text && previousRows.length > 0),
+    previousSurfaceTitle: lastSurface?.title,
+    previousColumns,
+    signal,
+  });
+
+  if (routing.decidedBy !== 'fallback') {
+    pushStep({
+      id: 'route',
+      label: buildRouteLabel(routing.route),
+      status: 'done',
+      detail: routing.decidedBy,
+      durationMs: Math.round(performance.now() - routeStart),
+    });
+  }
+
+  // Guardrail: politely decline clearly off-topic prompts (zero SQL, zero main LLM call)
+  if (routing.route === 'off_topic') {
+    const refusal = `I can only help with questions about your connected **${connection.name}** database — try asking about its tables, metrics, trends, or visualizations.`;
+    emitter.send('text_delta', { delta: refusal });
+    await persistAndFinishTurn({
+      conversationId,
+      userPrompt,
+      userMessageId,
+      assistantNarrative: refusal,
+      steps,
+      renderedSurface: null,
+      emitter,
+    });
+    return;
+  }
+
+  // Fast-path: restyle previous surface locally (zero SQL re-run, zero main LLM call)
+  if (
+    routing.route === 'restyle_last_surface' &&
+    lastSurface?.sql_text &&
+    previousRows.length > 0
+  ) {
+    const { columns, rows } = normalizeRowsAndStats([], previousRows);
+    const plan = await resolveSurfacePresentation({
+      userPrompt,
+      rowCount: rows.length,
+      columns: columns.map((c) => ({
+        name: c.name,
+        semanticType: c.semanticType,
+        format: c.format,
+        distinctCount: c.distinctCount,
+      })),
+      signal,
+    });
+    const hasExplicitChange = Boolean(plan.hasExplicitOverride);
+
+    if (plan.decidedBy !== 'tool_args' && hasExplicitChange) {
+      const prevQuery = (lastSurface.data_model_json.query ?? {}) as Record<string, unknown>;
+      const prevMeta = (lastSurface.data_model_json.meta ?? {}) as Record<string, unknown>;
+      const cachedResult: QueryExecutionResult = {
+        sql: lastSurface.sql_text,
+        columns,
+        rows,
+        rowCount: typeof prevQuery.rowCount === 'number' ? prevQuery.rowCount : rows.length,
+        truncated: Boolean(prevQuery.truncated),
+        executionMs: typeof prevQuery.executionMs === 'number' ? prevQuery.executionMs : 0,
+        tables: Array.isArray(prevMeta.tables) ? (prevMeta.tables as string[]) : [],
+      };
+      const restyledTitle = lastSurface.title || 'Query Results';
+      toolState.renderedSurface = buildAndEmitDeterministicSurface({
+        surfaceId,
+        title: restyledTitle,
+        result: cachedResult,
+        privacyMode: connection.privacy_mode,
+        runtimeLabel: `decision-restyle (${plan.decidedBy})`,
+        chartHint: plan.chartHint,
+        viewMode: plan.viewMode,
+        includeBlocks: plan.includeBlocks,
+        followUps: plan.wantsFullDashboard
+          ? buildSchemaAwareStarters(objects).slice(0, 3)
+          : undefined,
+        emit: emitter.send,
+      });
+      const summary = `Updated **${restyledTitle}** using the existing **${cachedResult.rowCount.toLocaleString('en-US')} row${cachedResult.rowCount === 1 ? '' : 's'}** (no SQL re-run).`;
+      emitter.send('text_delta', { delta: summary });
+      await persistAndFinishTurn({
+        conversationId,
+        userPrompt,
+        userMessageId,
+        assistantNarrative: summary,
+        steps,
+        renderedSurface: toolState.renderedSurface,
+        emitter,
+      });
+      return;
+    }
+  }
+
+  // Fast-path: lightweight tool-less response for greetings & schema overview questions
+  if (routing.route === 'greeting' || routing.route === 'schema_question') {
+    const { adapter } = await createTextAdapter(provider, model);
+    const abortController = new AbortController();
+    if (signal) {
+      if (signal.aborted) abortController.abort();
+      else signal.addEventListener('abort', () => abortController.abort(), { once: true });
+    }
+    const engineLabel = connection.engine === 'clickhouse' ? 'ClickHouse' : 'PostgreSQL';
+    const systemPrompt =
+      routing.route === 'greeting'
+        ? `You are QueryCanvas, a friendly ${engineLabel} analytics assistant. Reply briefly in 1-2 sentences without inventing data.`
+        : `You are QueryCanvas, a ${engineLabel} analytics assistant. Answer the user's schema question concisely using ONLY the schema below.\n\nSCHEMA:\n${schemaText || '(No tables included yet)'}`;
+    const lightMessages = routing.route === 'greeting' ? modelMessages.slice(-2) : modelMessages;
+    let replyText = '';
+    const lightStream = chat({
+      adapter,
+      systemPrompts: [systemPrompt],
+      messages: lightMessages,
+      tools: [],
+      agentLoopStrategy: maxIterations(1),
+      threadId: conversationId,
+      runId: `run_${crypto.randomUUID().slice(0, 12)}`,
+      abortController,
+    });
+    for await (const chunk of lightStream) {
+      if (abortController.signal.aborted) break;
+      if (chunk.type === 'TEXT_MESSAGE_CONTENT' && chunk.delta) {
+        replyText += chunk.delta;
+        emitter.send('text_delta', { delta: chunk.delta });
+      }
+    }
+    const finalReply =
+      unwrapNarrativeText(replyText).trim() || 'How can I help with your database?';
+    if (!replyText.trim()) emitter.send('text_delta', { delta: finalReply });
+    await persistAndFinishTurn({
+      conversationId,
+      userPrompt,
+      userMessageId,
+      assistantNarrative: finalReply,
+      steps,
+      renderedSurface: null,
+      emitter,
+    });
+    return;
+  }
+
   const { inspectSchemaTool, executeSqlTool } = createAgentTools({
     conversationId,
     connection,
@@ -162,7 +428,9 @@ export async function runChatTurn(params: {
 
   const stream = chat({
     adapter,
-    systemPrompts: [buildAgentSystemPrompt(schemaText, connection.privacy_mode)],
+    systemPrompts: [
+      buildAgentSystemPrompt(schemaText, connection.privacy_mode, connection.engine, metricsText),
+    ],
     messages: modelMessages,
     tools: [inspectSchemaTool, executeSqlTool],
     agentLoopStrategy: maxIterations(5),
@@ -299,48 +567,14 @@ export async function runChatTurn(params: {
     emitter.send('text_delta', { delta: assistantNarrative });
   }
 
-  const assistantMsgId = `msg_${crypto.randomUUID()}`;
-  await appDb.query(
-    `INSERT INTO messages (id, conversation_id, role, content_markdown, agent_steps_json)
-     VALUES ($1, $2, 'assistant', $3, $4::jsonb)`,
-    [assistantMsgId, conversationId, assistantNarrative, JSON.stringify(steps)],
-  );
-
-  if (toolState.renderedSurface) {
-    const surf = toolState.renderedSurface;
-    await appDb.query(
-      `INSERT INTO a2ui_surfaces (
-         id, surface_id, conversation_id, message_id, catalog_id, root_id, title,
-         components_json, data_model_json, messages_json, sql_text
-       ) VALUES ($1,$2,$3,$4,$5,'root',$6,$7::jsonb,$8::jsonb,$9::jsonb,$10)
-       ON CONFLICT (surface_id) DO UPDATE SET
-         title = EXCLUDED.title,
-         components_json = EXCLUDED.components_json,
-         data_model_json = EXCLUDED.data_model_json,
-         messages_json = EXCLUDED.messages_json,
-         sql_text = EXCLUDED.sql_text,
-         updated_at = NOW()`,
-      [
-        `srow_${crypto.randomUUID()}`,
-        surf.surfaceId,
-        conversationId,
-        assistantMsgId,
-        ANALYTICS_CATALOG_ID,
-        surf.title,
-        JSON.stringify(surf.components),
-        JSON.stringify(surf.dataModel),
-        JSON.stringify(surf.messages),
-        surf.sqlText,
-      ],
-    );
-  }
-
-  await touchConversationTitle(conversationId, userPrompt, toolState.renderedSurface?.title);
-  emitter.send('done', {
-    messageId: assistantMsgId,
+  await persistAndFinishTurn({
+    conversationId,
+    userPrompt,
     userMessageId,
-    surfaceId: toolState.renderedSurface?.surfaceId,
-    contentMarkdown: assistantNarrative,
+    assistantNarrative,
+    steps,
+    renderedSurface: toolState.renderedSurface,
+    emitter,
   });
 }
 

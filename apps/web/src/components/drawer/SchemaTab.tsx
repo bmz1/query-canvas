@@ -101,7 +101,7 @@ export function SchemaTab({
   if (!connection) {
     return (
       <div className="text-xs text-muted-foreground text-center py-12 px-6">
-        Connect a PostgreSQL database to explore tables and columns.
+        Connect a PostgreSQL or ClickHouse database to explore tables and columns.
       </div>
     );
   }

@@ -1,13 +1,16 @@
 import type {
   ConnectionSummary,
   ConversationSummary,
+  DatabaseEngine,
   DecisionProviderSelection,
   DiscoveredSchema,
+  GalleryLayout,
   LlmModelOption,
   LlmProviderId,
   PrivilegeAudit,
   QueryPreviewResult,
   SchemaDiff,
+  SemanticMetricRecord,
   SettingsResponse,
   SurfaceRecord,
 } from './types';
@@ -35,11 +38,17 @@ export const api = {
   updateSettings: (payload: {
     geminiApiKey?: string;
     openRouterApiKey?: string;
+    openaiApiKey?: string;
+    anthropicApiKey?: string;
     clearGeminiKey?: boolean;
     clearOpenRouterKey?: boolean;
+    clearOpenaiKey?: boolean;
+    clearAnthropicKey?: boolean;
     defaultProvider?: LlmProviderId;
     defaultGeminiModel?: string;
     defaultOpenRouterModel?: string;
+    defaultOpenaiModel?: string;
+    defaultAnthropicModel?: string;
     decisionProvider?: DecisionProviderSelection;
     decisionGeminiModel?: string;
     decisionOpenRouterModel?: string;
@@ -64,12 +73,27 @@ export const api = {
       source: 'api' | 'fallback';
       reason?: string;
     }>(refresh ? '/api/models/gemini?refresh=1' : '/api/models/gemini'),
+  listOpenaiModels: (refresh = false) =>
+    request<{
+      models: LlmModelOption[];
+      cached: boolean;
+      source: 'api' | 'fallback';
+      reason?: string;
+    }>(refresh ? '/api/models/openai?refresh=1' : '/api/models/openai'),
+  listAnthropicModels: (refresh = false) =>
+    request<{
+      models: LlmModelOption[];
+      cached: boolean;
+      source: 'api' | 'fallback';
+      reason?: string;
+    }>(refresh ? '/api/models/anthropic?refresh=1' : '/api/models/anthropic'),
 
   listConnections: () => request<{ connections: ConnectionSummary[] }>('/api/connections'),
   parseUri: (uri: string) =>
     request<{
       ok: boolean;
       config: {
+        engine?: DatabaseEngine;
         host: string;
         port: number;
         database: string;
@@ -80,6 +104,7 @@ export const api = {
     }>('/api/connections/parse-uri', { method: 'POST', body: JSON.stringify({ uri }) }),
   testConnection: (payload: {
     connectionId?: string;
+    engine?: DatabaseEngine;
     host?: string;
     port?: number;
     database?: string;
@@ -96,6 +121,7 @@ export const api = {
     ),
   createConnection: (payload: {
     name: string;
+    engine?: DatabaseEngine;
     color: string;
     host: string;
     port: number;
@@ -214,8 +240,61 @@ export const api = {
       body: JSON.stringify({ isPinned }),
     }),
   refreshSurface: (surfaceId: string) =>
-    request<{ ok: boolean; surfaceId: string; dataModel: Record<string, unknown> }>(
-      `/api/surfaces/${surfaceId}/refresh`,
+    request<{
+      ok: boolean;
+      surfaceId: string;
+      dataModel: Record<string, unknown>;
+      updatedAt?: string;
+    }>(`/api/surfaces/${surfaceId}/refresh`, { method: 'POST' }),
+
+  callSurfaceRpc: (surfaceId: string, functionName: string, args: Record<string, unknown>) =>
+    request<{
+      ok: boolean;
+      surfaceId: string;
+      title?: string;
+      components?: SurfaceRecord['components'];
+      dataModel?: Record<string, unknown>;
+      updatedAt?: string;
+    }>(`/api/surfaces/${surfaceId}/rpc`, {
+      method: 'POST',
+      body: JSON.stringify({ version: '1.0', functionName, args, caller: 'renderer' }),
+    }),
+
+  getGalleryLayout: () => request<{ layout: GalleryLayout }>('/api/gallery/layout'),
+  saveGalleryLayout: (layout: GalleryLayout) =>
+    request<{ ok: boolean; layout: GalleryLayout }>('/api/gallery/layout', {
+      method: 'PUT',
+      body: JSON.stringify(layout),
+    }),
+
+  listMetrics: (connectionId: string) =>
+    request<{ metrics: SemanticMetricRecord[] }>(`/api/connections/${connectionId}/metrics`),
+  createMetric: (
+    connectionId: string,
+    payload: {
+      name: string;
+      displayName: string;
+      sqlExpression: string;
+      tableName?: string | null;
+      filterClause?: string | null;
+      defaultDateColumn?: string | null;
+      format?: SemanticMetricRecord['format'];
+      synonyms?: string[];
+      description?: string | null;
+    },
+  ) =>
+    request<{ ok: boolean; metrics: SemanticMetricRecord[] }>(
+      `/api/connections/${connectionId}/metrics`,
+      { method: 'POST', body: JSON.stringify(payload) },
+    ),
+  deleteMetric: (connectionId: string, metricId: string) =>
+    request<{ ok: boolean; metrics: SemanticMetricRecord[] }>(
+      `/api/connections/${connectionId}/metrics/${metricId}`,
+      { method: 'DELETE' },
+    ),
+  seedSampleMetrics: (connectionId: string) =>
+    request<{ ok: boolean; metrics: SemanticMetricRecord[] }>(
+      `/api/connections/${connectionId}/metrics/seed-sample`,
       { method: 'POST' },
     ),
 };

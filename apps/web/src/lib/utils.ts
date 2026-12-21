@@ -60,3 +60,18 @@ export function groupConversationsByDate<T extends { updatedAt: string }>(items:
   }
   return Object.entries(groups).filter(([, list]) => list.length > 0) as Array<[string, T[]]>;
 }
+
+export function formatRelativeTime(iso?: string): string {
+  if (!iso) return 'Saved';
+  const time = new Date(iso).getTime();
+  if (!Number.isFinite(time)) return 'Saved';
+  const diffSec = Math.max(0, Math.floor((Date.now() - time) / 1000));
+  if (diffSec < 45) return 'Updated just now';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `Updated ${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `Updated ${diffHr}h ago`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return `Updated ${diffDay}d ago`;
+  return `Updated ${new Date(time).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}`;
+}

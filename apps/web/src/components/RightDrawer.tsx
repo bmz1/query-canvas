@@ -5,11 +5,13 @@ import { Button } from '@/components/ui/button';
 import type { ConnectionSummary, DiscoveredSchema, SurfaceRecord } from '@/lib/types';
 import { cn } from '@/lib/utils';
 import { A2uiSurfaceView } from './a2ui/A2uiSurfaceRenderer';
+import type { EditableChartType } from './a2ui/ChartControls';
+import { MetricsTab } from './drawer/MetricsTab';
 import { ProtocolTab } from './drawer/ProtocolTab';
 import { SchemaTab } from './drawer/SchemaTab';
 import { SqlTab } from './drawer/SqlTab';
 
-export type DrawerTab = 'schema' | 'sql' | 'protocol' | 'canvas';
+export type DrawerTab = 'schema' | 'metrics' | 'sql' | 'protocol' | 'canvas';
 
 interface RightDrawerProps {
   open: boolean;
@@ -27,6 +29,18 @@ interface RightDrawerProps {
   onFollowUp?: (prompt: string) => void;
   onTogglePin?: (surface: SurfaceRecord) => void;
   onRefreshSurface?: (surface: SurfaceRecord) => void;
+  isRefreshingSurface?: boolean;
+  onUpdateChartSpec?: (
+    surfaceId: string,
+    componentId: string,
+    patch: {
+      chartType?: EditableChartType;
+      title?: string;
+      showLegend?: boolean;
+      topN?: number | null;
+      asTable?: boolean;
+    },
+  ) => void;
 }
 
 export function RightDrawer({
@@ -45,6 +59,8 @@ export function RightDrawer({
   onFollowUp,
   onTogglePin,
   onRefreshSurface,
+  isRefreshingSurface,
+  onUpdateChartSpec,
 }: RightDrawerProps) {
   const handleInspectJson = useCallback(() => onTabChange('protocol'), [onTabChange]);
   const handleOpenSqlEditor = useCallback(
@@ -71,7 +87,7 @@ export function RightDrawer({
     >
       <div className="h-12 px-3 border-b border-border flex items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-0.5">
-          {(['schema', 'sql', 'protocol', 'canvas'] as DrawerTab[]).map((t) => (
+          {(['schema', 'metrics', 'sql', 'protocol', 'canvas'] as DrawerTab[]).map((t) => (
             <button
               key={t}
               type="button"
@@ -111,6 +127,8 @@ export function RightDrawer({
           />
         )}
 
+        {tab === 'metrics' && <MetricsTab connection={connection} />}
+
         {tab === 'sql' && (
           <SqlTab connection={connection} sqlDraft={sqlDraft} onSqlDraftChange={onSqlDraftChange} />
         )}
@@ -132,8 +150,10 @@ export function RightDrawer({
                 onFollowUp={onFollowUp}
                 onTogglePin={onTogglePin}
                 onRefresh={onRefreshSurface}
+                isRefreshing={isRefreshingSurface}
                 onInspectJson={handleInspectJson}
                 onOpenSqlEditor={handleOpenSqlEditor}
+                onUpdateChartSpec={onUpdateChartSpec}
               />
             )}
           </div>

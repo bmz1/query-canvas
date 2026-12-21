@@ -1,4 +1,12 @@
-import { Braces, Code2, Maximize2, Pin, PinOff, RefreshCw, Sparkles } from 'lucide-react';
+import {
+  Bookmark,
+  BookmarkCheck,
+  Braces,
+  Code2,
+  Maximize2,
+  RefreshCw,
+  Sparkles,
+} from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -88,14 +96,14 @@ export function SurfaceToolbar({
             size="xs"
             className="h-6 px-2 text-[11px]"
             onClick={() => onTogglePin(surface)}
-            title={surface.isPinned ? 'Unpin artifact' : 'Pin to Artifacts'}
+            title={surface.isPinned ? 'Remove from Chart Gallery' : 'Save to Chart Gallery'}
           >
             {surface.isPinned ? (
-              <PinOff className="h-3 w-3 text-indigo-500" />
+              <BookmarkCheck className="h-3 w-3 text-indigo-500" />
             ) : (
-              <Pin className="h-3 w-3" />
+              <Bookmark className="h-3 w-3" />
             )}
-            {surface.isPinned ? 'Pinned' : 'Pin'}
+            {surface.isPinned ? 'Saved' : 'Save'}
           </Button>
         )}
         {onInspectJson && (

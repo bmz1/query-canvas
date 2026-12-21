@@ -2,6 +2,7 @@ import { Command } from 'cmdk';
 import {
   Code2,
   Database,
+  LayoutGrid,
   MessageSquare,
   Moon,
   Plus,
@@ -20,6 +21,7 @@ interface CommandPaletteProps {
   conversations: ConversationSummary[];
   isDark: boolean;
   onNewChat: () => void;
+  onOpenGallery: () => void;
   onAddDatabase: () => void;
   onSelectConnection: (id: string) => void;
   onSelectConversation: (id: string) => void;
@@ -35,6 +37,7 @@ export function CommandPalette({
   conversations,
   isDark,
   onNewChat,
+  onOpenGallery,
   onAddDatabase,
   onSelectConnection,
   onSelectConversation,
@@ -80,11 +83,18 @@ export function CommandPalette({
                 <span className="text-[10.5px] font-mono text-muted-foreground">⌘⇧O</span>
               </Command.Item>
               <Command.Item
+                onSelect={() => run(onOpenGallery)}
+                className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-foreground aria-selected:bg-accent cursor-pointer"
+              >
+                <LayoutGrid className="h-3.5 w-3.5 text-muted-foreground" />
+                <span className="flex-1">Open Chart Gallery</span>
+              </Command.Item>
+              <Command.Item
                 onSelect={() => run(onAddDatabase)}
                 className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] text-foreground aria-selected:bg-accent cursor-pointer"
               >
                 <Database className="h-3.5 w-3.5 text-muted-foreground" />
-                <span className="flex-1">Connect PostgreSQL database</span>
+                <span className="flex-1">Connect database (PostgreSQL / ClickHouse)</span>
               </Command.Item>
               <Command.Item
                 onSelect={() => run(() => onOpenDrawer('schema'))}

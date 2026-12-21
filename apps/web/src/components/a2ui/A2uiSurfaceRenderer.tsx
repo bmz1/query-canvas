@@ -1,6 +1,8 @@
 import { memo, useMemo, useState } from 'react';
+import { Sparkles, X } from 'lucide-react';
 import {
   A2UI_PROTOCOL_VERSION,
+  evaluateCondition,
   resolveDynamic,
   resolvePointer,
   setPointer,
@@ -14,10 +16,16 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/primit
 import { cn } from '@/lib/utils';
 import type { SurfaceRecord } from '@/lib/types';
 import { A2uiChart } from './A2uiChart';
+import type { EditableChartType } from './ChartControls';
 import { A2uiDataTable } from './A2uiDataTable';
 import { SqlInspectorCard } from './SqlHighlighter';
 import { A2uiSurfaceSkeleton, SurfaceToolbar } from './SurfaceToolbar';
-import { deriveEffectiveDataModel } from './data-model';
+import {
+  deriveEffectiveDataModel,
+  type CrossFilterSelection,
+  type GalleryDateRange,
+} from './data-model';
+import { renderAnalyticalNode } from './render-analytical-nodes';
 import { renderDisplayNode, type NodeRenderContext } from './render-display-nodes';
 import { renderInteractiveNode } from './render-interactive-nodes';
 
@@ -26,6 +34,7 @@ export { A2uiSurfaceSkeleton };
 interface A2uiSurfaceViewProps {
   surface: SurfaceRecord;
   compact?: boolean;
+  globalDateRange?: GalleryDateRange;
   onAction?: (action: A2uiClientAction) => void;
   onFollowUp?: (prompt: string) => void;
   onOpenInCanvas?: (surface: SurfaceRecord) => void;
@@ -33,6 +42,17 @@ interface A2uiSurfaceViewProps {
   onRefresh?: (surface: SurfaceRecord) => void;
   onInspectJson?: (surface: SurfaceRecord) => void;
   onOpenSqlEditor?: (sql: string) => void;
+  onUpdateChartSpec?: (
+    surfaceId: string,
+    componentId: string,
+    patch: {
+      chartType?: EditableChartType;
+      title?: string;
+      showLegend?: boolean;
+      topN?: number | null;
+      asTable?: boolean;
+    },
+  ) => void;
   isRefreshing?: boolean;
 }
 
@@ -56,6 +76,7 @@ function areSurfacePropsEqual(prev: A2uiSurfaceViewProps, next: A2uiSurfaceViewP
     a.components === b.components &&
     a.dataModel === b.dataModel &&
     prev.compact === next.compact &&
+    prev.globalDateRange === next.globalDateRange &&
     prev.isRefreshing === next.isRefreshing &&
     prev.onAction === next.onAction &&
     prev.onFollowUp === next.onFollowUp &&
@@ -63,13 +84,15 @@ function areSurfacePropsEqual(prev: A2uiSurfaceViewProps, next: A2uiSurfaceViewP
     prev.onTogglePin === next.onTogglePin &&
     prev.onRefresh === next.onRefresh &&
     prev.onInspectJson === next.onInspectJson &&
-    prev.onOpenSqlEditor === next.onOpenSqlEditor
+    prev.onOpenSqlEditor === next.onOpenSqlEditor &&
+    prev.onUpdateChartSpec === next.onUpdateChartSpec
   );
 }
 
 export const A2uiSurfaceView = memo(function A2uiSurfaceView({
   surface,
   compact = false,
+  globalDateRange = 'all',
   onAction,
   onFollowUp,
   onOpenInCanvas,
@@ -77,14 +100,19 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
   onRefresh,
   onInspectJson,
   onOpenSqlEditor,
+  onUpdateChartSpec,
   isRefreshing,
 }: A2uiSurfaceViewProps) {
   const [localPatch, setLocalPatch] = useState<Record<string, unknown>>({});
 
   const dataModel = useMemo(
-    () => deriveEffectiveDataModel(surface.dataModel, localPatch),
-    [surface.dataModel, localPatch],
+    () => deriveEffectiveDataModel(surface.dataModel, localPatch, globalDateRange),
+    [surface.dataModel, localPatch, globalDateRange],
   );
+  const activeSelection = resolvePointer(dataModel, '/filters/selection') as
+    | CrossFilterSelection
+    | null
+    | undefined;
 
   const byId = useMemo(() => {
     const map = new Map<string, A2uiComponent>();
@@ -124,6 +152,7 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
     if (depth > 16) return null;
     const node = byId.get(id);
     if (!node) return null;
+    if (!evaluateCondition(node.visible, dataModel)) return null;
 
     switch (node.component) {
       case 'Column':
@@ -222,6 +251,9 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
       case 'Chart': {
         const rows =
           (resolvePointer(dataModel, node.dataPath) as Record<string, unknown>[] | undefined) ?? [];
+        const chartControls = resolvePointer(dataModel, `/meta/chartControls/${node.id}`) as
+          | { topN?: number | null; asTable?: boolean }
+          | undefined;
         return (
           <A2uiChart
             key={node.id}
@@ -237,6 +269,21 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
             showLegend={node.showLegend}
             showGrid={node.showGrid}
             clickAction={node.clickAction}
+            initialTopN={chartControls?.topN ?? null}
+            initialAsTable={Boolean(chartControls?.asTable)}
+            onCrossFilter={(column, value) => {
+              const prev = resolvePointer(dataModel, '/filters/selection') as
+                | CrossFilterSelection
+                | null
+                | undefined;
+              const isSame = prev && prev.column === column && prev.value === value;
+              updateLocalPath('/filters/selection', isSame ? null : { column, value });
+            }}
+            onUpdateSpec={
+              onUpdateChartSpec
+                ? (patch) => onUpdateChartSpec(surface.surfaceId, node.id, patch)
+                : undefined
+            }
             onAction={(spec, payload) => dispatchAction(node.id, spec, payload)}
           />
         );
@@ -270,6 +317,11 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
             executionMs={resolveDynamic(node.executionMs, dataModel)}
             rowCount={resolveDynamic(node.rowCount, dataModel)}
             truncated={resolveDynamic(node.truncated, dataModel)}
+            stats={
+              resolvePointer(dataModel, '/query/stats') as
+                | { rowsRead?: number; bytesRead?: number; elapsedSec?: number }
+                | undefined
+            }
             tables={
               node.tables ?? (resolvePointer(dataModel, '/meta/tables') as string[] | undefined)
             }
@@ -288,7 +340,12 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
           updateLocalPath,
           onFollowUp,
         };
-        return renderDisplayNode(node, ctx) ?? renderInteractiveNode(node, ctx) ?? null;
+        return (
+          renderDisplayNode(node, ctx) ??
+          renderInteractiveNode(node, ctx) ??
+          renderAnalyticalNode(node, ctx) ??
+          null
+        );
       }
     }
   };
@@ -305,6 +362,41 @@ export const A2uiSurfaceView = memo(function A2uiSurfaceView({
         onInspectJson={onInspectJson}
         onOpenInCanvas={onOpenInCanvas}
       />
+      {activeSelection && (
+        <div className="flex flex-wrap items-center gap-2 px-1">
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/10 border border-indigo-500/25 px-2.5 py-0.5 text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+            <span className="opacity-70">{activeSelection.column}:</span>
+            <span>{activeSelection.value}</span>
+            <button
+              type="button"
+              onClick={() => updateLocalPath('/filters/selection', null)}
+              className="hover:opacity-100 opacity-70 cursor-pointer"
+              aria-label="Clear cross-filter"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </span>
+          {onAction && (
+            <button
+              type="button"
+              onClick={() =>
+                dispatchAction(
+                  'root',
+                  { name: 'drill_down' },
+                  {
+                    dimension: activeSelection.column,
+                    value: activeSelection.value,
+                  },
+                )
+              }
+              className="inline-flex items-center gap-1 text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <Sparkles className="h-3 w-3 text-indigo-500" />
+              Drill down with AI
+            </button>
+          )}
+        </div>
+      )}
       {renderNode(surface.rootId || 'root')}
     </div>
   );

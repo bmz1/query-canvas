@@ -38,7 +38,11 @@ export function SqlTab({ connection, sqlDraft, onSqlDraftChange }: SqlTabProps) 
         value={sqlDraft}
         onChange={(e) => onSqlDraftChange(e.target.value)}
         rows={8}
-        placeholder="SELECT region, COUNT(*) FROM public.orders GROUP BY 1"
+        placeholder={
+          connection?.engine === 'clickhouse'
+            ? 'SELECT toStartOfMonth(event_time) AS month, count() FROM default.events GROUP BY 1'
+            : 'SELECT region, COUNT(*) FROM public.orders GROUP BY 1'
+        }
         className="font-mono text-xs leading-relaxed bg-muted/30"
       />
       <div className="flex items-center justify-between">

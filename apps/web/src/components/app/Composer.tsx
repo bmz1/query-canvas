@@ -31,6 +31,8 @@ interface ComposerProps {
   model: string;
   hasActiveKey: boolean;
   geminiModels: LlmModelOption[];
+  openaiModels: LlmModelOption[];
+  anthropicModels: LlmModelOption[];
   openRouterModels: LlmModelOption[];
   loadingOpenRouter: boolean;
   onRefreshOpenRouter: () => void;
@@ -55,6 +57,8 @@ export function Composer({
   model,
   hasActiveKey,
   geminiModels,
+  openaiModels,
+  anthropicModels,
   openRouterModels,
   loadingOpenRouter,
   onRefreshOpenRouter,
@@ -113,6 +117,8 @@ export function Composer({
               hasActiveKey={hasActiveKey}
               position={position}
               geminiModels={geminiModels}
+              openaiModels={openaiModels}
+              anthropicModels={anthropicModels}
               openRouterModels={openRouterModels}
               loadingOpenRouter={loadingOpenRouter}
               onRefreshOpenRouter={onRefreshOpenRouter}

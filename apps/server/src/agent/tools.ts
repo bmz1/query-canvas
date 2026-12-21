@@ -66,6 +66,7 @@ export function buildAndEmitDeterministicSurface(params: {
     executionMs: result.executionMs,
     rowCount: result.rowCount,
     truncated: result.truncated,
+    stats: result.stats,
     tables: result.tables,
     columns: result.columns,
     rows: result.rows,
@@ -121,11 +122,15 @@ export function createAgentTools(params: {
     params;
   const cfg = toPoolConfig(connection);
   const allowSampleRows = connection.privacy_mode === 'sample_rows';
+  const isClickHouse = connection.engine === 'clickhouse';
+  const engineLabel = isClickHouse ? 'ClickHouse' : 'PostgreSQL';
+  const sqlDescription = isClickHouse
+    ? 'Single valid ClickHouse SELECT or WITH query without trailing semicolon, FORMAT, or SETTINGS clauses.'
+    : 'Single valid PostgreSQL SELECT or WITH query without trailing semicolon.';
 
   const inspectSchemaTool = toolDefinition({
     name: 'inspect_schema',
-    description:
-      'Inspect detailed columns, types, primary/foreign keys, enum values, low-cardinality sample values, and descriptions for one or more PostgreSQL tables or views.',
+    description: `Inspect detailed columns, types, primary/foreign keys, enum values, low-cardinality sample values, and descriptions for one or more ${engineLabel} tables or views.`,
     inputSchema: z.object({
       tables: z
         .array(z.string())
@@ -167,13 +172,9 @@ export function createAgentTools(params: {
 
   const executeSqlTool = toolDefinition({
     name: 'execute_readonly_sql',
-    description:
-      'Validate and execute a single read-only PostgreSQL SELECT/WITH query inside a read-only transaction. Automatically renders an interactive A2UI v1.0 dashboard with KPI cards, chart, SQL inspector, and DataTable directly in the UI.',
+    description: `Validate and execute a single read-only ${engineLabel} SELECT/WITH query. Automatically renders an interactive A2UI v1.0 dashboard with KPI cards, chart, SQL inspector, and DataTable directly in the UI.`,
     inputSchema: z.object({
-      sql: z
-        .string()
-        .min(1)
-        .describe('Single valid PostgreSQL SELECT or WITH query without trailing semicolon.'),
+      sql: z.string().min(1).describe(sqlDescription),
       title: z.string().optional().describe('Short 3-6 word dashboard title.'),
       chartHint: z
         .enum([
@@ -207,12 +208,18 @@ export function createAgentTools(params: {
             'accordion',
             'progress',
             'slider',
+            'heatmap',
+            'funnel',
+            'pivot',
+            'treemap',
+            'histogram',
+            'comparison',
             'followUps',
           ]),
         )
         .optional()
         .describe(
-          'Exact subset of shadcn A2UI blocks to render (e.g. ["chart"], ["cards"], ["accordion"], ["progress"], ["slider","table"], ["kpi","chart"], or full dashboard).',
+          'Exact subset of shadcn A2UI blocks to render (e.g. ["chart"], ["heatmap"], ["funnel"], ["pivot"], ["treemap"], ["histogram"], ["comparison"], ["cards"], ["accordion"], ["progress"], ["slider","table"], ["kpi","chart"], or full dashboard).',
         ),
     }),
   }).server(async ({ sql, title, chartHint, viewMode, components }) => {
@@ -231,6 +238,7 @@ export function createAgentTools(params: {
         [queryId, connection.id, conversationId, result.sql, result.executionMs, result.rowCount],
       );
 
+      const vizStart = performance.now();
       const plan = await resolveSurfacePresentation({
         userPrompt,
         rowCount: result.rows.length,
@@ -238,10 +246,19 @@ export function createAgentTools(params: {
           name: c.name,
           semanticType: c.semanticType,
           format: c.format,
+          distinctCount: c.distinctCount,
         })),
         modelChartHint: chartHint,
         modelViewMode: viewMode,
         modelComponents: components,
+      });
+
+      emit('agent_step', {
+        id: 'viz_decision',
+        label: `Chose ${plan.chosenRepresentation ?? plan.viewMode}`,
+        status: 'done',
+        detail: plan.decidedBy,
+        durationMs: Math.round(performance.now() - vizStart),
       });
 
       state.renderedSurface = buildAndEmitDeterministicSurface({
@@ -289,8 +306,7 @@ export function createAgentTools(params: {
   // Kept available for opt-in agent-authored A2UI surfaces
   const renderA2uiSurfaceTool = toolDefinition({
     name: 'render_a2ui_surface',
-    description:
-      'Emit a validated Google A2UI v1.0 generative dashboard surface rendered with native shadcn/ui components. Bind charts/tables to dataPath "/query/rows"; the server injects real PostgreSQL rows for queryId directly into updateDataModel.',
+    description: `Emit a validated Google A2UI v1.0 generative dashboard surface rendered with native shadcn/ui components. Bind charts/tables to dataPath "/query/rows"; the server injects real ${engineLabel} rows for queryId directly into updateDataModel.`,
     inputSchema: z.object({
       title: z.string().min(1).max(120).describe('Short 3-7 word dashboard title.'),
       queryId: z.string().optional().describe('queryId returned by execute_readonly_sql.'),

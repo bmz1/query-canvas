@@ -1,5 +1,5 @@
 import pg from 'pg';
-import type { DiscoveredObject, DiscoveredSchema } from '@chat-with-db/db-core';
+import type { DatabaseEngine, DiscoveredObject, DiscoveredSchema } from '@chat-with-db/db-core';
 import { env } from './env.js';
 import { decryptSecret } from './vault.js';
 
@@ -16,6 +16,7 @@ export async function runMigrations(): Promise<void> {
     CREATE TABLE IF NOT EXISTS connections (
       id TEXT PRIMARY KEY,
       name TEXT NOT NULL,
+      engine TEXT NOT NULL DEFAULT 'postgres',
       color TEXT NOT NULL DEFAULT '#6366f1',
       host TEXT NOT NULL,
       port INTEGER NOT NULL DEFAULT 5432,
@@ -32,6 +33,8 @@ export async function runMigrations(): Promise<void> {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
+
+    ALTER TABLE connections ADD COLUMN IF NOT EXISTS engine TEXT NOT NULL DEFAULT 'postgres';
 
     CREATE TABLE IF NOT EXISTS schema_objects (
       id TEXT PRIMARY KEY,
@@ -119,16 +122,35 @@ export async function runMigrations(): Promise<void> {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
     );
 
+    CREATE TABLE IF NOT EXISTS semantic_metrics (
+      id TEXT PRIMARY KEY,
+      connection_id TEXT NOT NULL REFERENCES connections(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      display_name TEXT NOT NULL,
+      sql_expression TEXT NOT NULL,
+      table_name TEXT,
+      filter_clause TEXT,
+      default_date_column TEXT,
+      format TEXT NOT NULL DEFAULT 'number',
+      synonyms JSONB NOT NULL DEFAULT '[]'::jsonb,
+      description TEXT,
+      created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      UNIQUE (connection_id, name)
+    );
+
     CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages (conversation_id, created_at);
     CREATE INDEX IF NOT EXISTS idx_surfaces_conv ON a2ui_surfaces (conversation_id);
     CREATE INDEX IF NOT EXISTS idx_surfaces_pinned ON a2ui_surfaces (is_pinned) WHERE is_pinned = true;
     CREATE INDEX IF NOT EXISTS idx_schema_objects_conn ON schema_objects (connection_id);
+    CREATE INDEX IF NOT EXISTS idx_semantic_metrics_conn ON semantic_metrics (connection_id);
   `);
 }
 
 export interface StoredConnectionRow {
   id: string;
   name: string;
+  engine: DatabaseEngine;
   color: string;
   host: string;
   port: number;
@@ -154,6 +176,7 @@ export async function getConnectionById(id: string): Promise<StoredConnectionRow
 
 export function toPoolConfig(row: StoredConnectionRow) {
   return {
+    engine: row.engine ?? 'postgres',
     host: row.host,
     port: row.port,
     database: row.database_name,
@@ -364,4 +387,48 @@ export async function setSetting(key: string, value: unknown): Promise<void> {
      ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, updated_at = NOW()`,
     [key, JSON.stringify(value)],
   );
+}
+
+export interface SemanticMetricRecord {
+  id: string;
+  connectionId: string;
+  name: string;
+  displayName: string;
+  sqlExpression: string;
+  tableName: string | null;
+  filterClause: string | null;
+  defaultDateColumn: string | null;
+  format: string;
+  synonyms: string[];
+  description: string | null;
+  updatedAt: string;
+}
+
+export async function loadSemanticMetrics(connectionId: string): Promise<SemanticMetricRecord[]> {
+  const res = await appDb.query<SemanticMetricRecord>(
+    `SELECT id, connection_id AS "connectionId", name, display_name AS "displayName",
+            sql_expression AS "sqlExpression", table_name AS "tableName",
+            filter_clause AS "filterClause", default_date_column AS "defaultDateColumn",
+            format, synonyms, description, updated_at AS "updatedAt"
+     FROM semantic_metrics
+     WHERE connection_id = $1
+     ORDER BY display_name ASC`,
+    [connectionId],
+  );
+  return res.rows;
+}
+
+export function serializeMetricsForLlm(metrics: SemanticMetricRecord[]): string {
+  if (metrics.length === 0) return '';
+  return metrics
+    .map((m) => {
+      const parts = [`- **${m.displayName}** (\`${m.name}\`): \`${m.sqlExpression}\``];
+      if (m.tableName) parts.push(`on \`${m.tableName}\``);
+      if (m.filterClause) parts.push(`WHERE \`${m.filterClause}\``);
+      if (m.defaultDateColumn) parts.push(`(date: \`${m.defaultDateColumn}\`)`);
+      if (m.synonyms.length > 0) parts.push(`aliases: ${m.synonyms.join(', ')}`);
+      if (m.description) parts.push(`— ${m.description}`);
+      return parts.join(' ');
+    })
+    .join('\n');
 }

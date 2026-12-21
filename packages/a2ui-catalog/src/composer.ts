@@ -11,10 +11,21 @@ import {
   humanizeColumnName,
   inferColumnFormat,
   pivotRowsForStackedChart,
+  recomputeChartRows,
+  type ChartSourceMeta,
 } from './composer-utils.js';
 import { buildCatalogPromptInstructions } from './composer-prompt.js';
+import { computePeriodDelta } from './expressions.js';
 
-export { humanizeColumnName, inferColumnFormat, buildCatalogPromptInstructions };
+export {
+  aggregateRowsForChart,
+  humanizeColumnName,
+  inferColumnFormat,
+  pivotRowsForStackedChart,
+  recomputeChartRows,
+  buildCatalogPromptInstructions,
+  type ChartSourceMeta,
+};
 
 export interface QueryColumnMeta {
   name: string;
@@ -37,7 +48,19 @@ export type SurfaceBlock =
   | 'accordion'
   | 'progress'
   | 'slider'
+  | 'heatmap'
+  | 'funnel'
+  | 'pivot'
+  | 'treemap'
+  | 'histogram'
+  | 'comparison'
   | 'followUps';
+
+export interface QueryScanStats {
+  rowsRead?: number;
+  bytesRead?: number;
+  elapsedSec?: number;
+}
 
 export interface DeterministicSurfaceInput {
   surfaceId: string;
@@ -46,6 +69,7 @@ export interface DeterministicSurfaceInput {
   executionMs: number;
   rowCount: number;
   truncated: boolean;
+  stats?: QueryScanStats;
   tables: string[];
   columns: QueryColumnMeta[];
   rows: Record<string, unknown>[];
@@ -140,6 +164,9 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
     });
   } else if (enabledBlocks.has('kpi') && input.rows.length > 1 && numericCols.length > 0) {
     const primary = numericCols[0]!;
+    const primaryDelta = dateCols[0]
+      ? computePeriodDelta(input.rows, dateCols[0].name, primary.name)
+      : null;
     if (primary.sum !== undefined) {
       kpiIds.push('kpi_sum');
       components.push({
@@ -148,6 +175,13 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
         label: `Total ${humanizeColumnName(primary.name)}`,
         value: primary.sum,
         format: primary.format,
+        ...(primaryDelta
+          ? {
+              delta: primaryDelta.delta,
+              deltaLabel: primaryDelta.deltaLabel,
+              trend: primaryDelta.trend,
+            }
+          : {}),
         sparklinePath: dateCols.length > 0 ? '/query/rows' : undefined,
         sparklineKey: dateCols.length > 0 ? primary.name : undefined,
       });
@@ -212,6 +246,7 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
     numericCols.length >= 1;
 
   let chartRows: Record<string, unknown>[] | null = null;
+  let chartSource: ChartSourceMeta | null = null;
 
   if (shouldRenderChart && dimensionCol) {
     const isTimeSeries = dimensionCol.semanticType === 'date';
@@ -251,6 +286,13 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
       );
       if (pivoted && pivoted.series.length >= 2) {
         chartRows = pivoted.rows;
+        chartSource = {
+          mode: 'pivoted',
+          xKey: dimensionCol.name,
+          splitKey: splitCol.name,
+          metricKey: pickedMetrics[0]!.name,
+          isTimeSeries,
+        };
         seriesMeta = pivoted.series.map((s) => ({
           key: s.key,
           label: s.label,
@@ -269,6 +311,12 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
           );
         }
         chartRows = grouped;
+        chartSource = {
+          mode: 'aggregated',
+          xKey: dimensionCol.name,
+          metricKeys,
+          isTimeSeries,
+        };
       }
     }
 
@@ -450,6 +498,115 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
     rootChildren.push('threshold_slider');
   }
 
+  // 4f. Advanced analytical components (Heatmap, Funnel, PivotTable, Treemap, Histogram, MetricComparison)
+  if (
+    enabledBlocks.has('heatmap') &&
+    input.rows.length > 0 &&
+    numericCols.length > 0 &&
+    stringCols.length + dateCols.length >= 2
+  ) {
+    const dims = [...dateCols, ...stringCols];
+    components.push({
+      id: 'heatmap_matrix',
+      component: 'Heatmap',
+      title: input.title,
+      dataPath: '/query/rows',
+      rowKey: dims[0]!.name,
+      colKey: dims[1]!.name,
+      valueKey: numericCols[0]!.name,
+      valueFormat: numericCols[0]!.format,
+    });
+    rootChildren.push('heatmap_matrix');
+  }
+
+  if (enabledBlocks.has('funnel') && input.rows.length >= 2 && numericCols.length > 0) {
+    const dimCol = stringCols[0] ?? dateCols[0] ?? input.columns[0];
+    if (dimCol) {
+      components.push({
+        id: 'funnel_view',
+        component: 'Funnel',
+        title: input.title,
+        dataPath: '/query/rows',
+        stageKey: dimCol.name,
+        valueKey: numericCols[0]!.name,
+        valueFormat: numericCols[0]!.format,
+        showConversion: true,
+      });
+      rootChildren.push('funnel_view');
+    }
+  }
+
+  if (
+    enabledBlocks.has('pivot') &&
+    input.rows.length > 0 &&
+    numericCols.length > 0 &&
+    stringCols.length + dateCols.length >= 2
+  ) {
+    const dims = [...stringCols, ...dateCols];
+    components.push({
+      id: 'pivot_matrix',
+      component: 'PivotTable',
+      title: input.title,
+      dataPath: '/query/rows',
+      rowKey: dims[0]!.name,
+      colKey: dims[1]!.name,
+      valueKey: numericCols[0]!.name,
+      agg: 'sum',
+      valueFormat: numericCols[0]!.format,
+      showTotals: true,
+    });
+    rootChildren.push('pivot_matrix');
+  }
+
+  if (enabledBlocks.has('treemap') && input.rows.length >= 2 && numericCols.length > 0) {
+    const dimCol = stringCols[0] ?? dateCols[0] ?? input.columns[0];
+    if (dimCol) {
+      components.push({
+        id: 'treemap_view',
+        component: 'Treemap',
+        title: input.title,
+        dataPath: '/query/rows',
+        labelKey: dimCol.name,
+        valueKey: numericCols[0]!.name,
+        valueFormat: numericCols[0]!.format,
+        height: 300,
+      });
+      rootChildren.push('treemap_view');
+    }
+  }
+
+  if (enabledBlocks.has('histogram') && input.rows.length >= 4 && numericCols.length > 0) {
+    components.push({
+      id: 'histogram_view',
+      component: 'Histogram',
+      title: `${humanizeColumnName(numericCols[0]!.name)} Distribution`,
+      dataPath: '/query/rows',
+      valueKey: numericCols[0]!.name,
+      bins: 10,
+      valueFormat: numericCols[0]!.format,
+      height: 280,
+    });
+    rootChildren.push('histogram_view');
+  }
+
+  if (enabledBlocks.has('comparison') && input.rows.length >= 2 && numericCols.length > 0) {
+    const metric = numericCols[0]!;
+    const lastRow = input.rows[input.rows.length - 1]!;
+    const prevRow = input.rows[input.rows.length - 2]!;
+    const dimCol = dateCols[0] ?? stringCols[0];
+    components.push({
+      id: 'metric_comparison',
+      component: 'MetricComparison',
+      label: humanizeColumnName(metric.name),
+      currentLabel: dimCol ? String(lastRow[dimCol.name] ?? 'Current') : 'Current',
+      currentValue: Number(lastRow[metric.name]) || 0,
+      previousLabel: dimCol ? String(prevRow[dimCol.name] ?? 'Previous') : 'Previous',
+      previousValue: Number(prevRow[metric.name]) || 0,
+      format: metric.format,
+    });
+    rootChildren.push('metric_comparison');
+  }
+
   // 5. Follow-up chips
   if (enabledBlocks.has('followUps') && input.followUps && input.followUps.length > 0) {
     components.push({
@@ -472,9 +629,11 @@ export function buildDeterministicSurface(input: DeterministicSurfaceInput): {
     query: {
       rows: input.rows,
       ...(chartRows ? { chartRows } : {}),
+      ...(chartSource ? { chartSource } : {}),
       rowCount: input.rowCount,
       executionMs: input.executionMs,
       truncated: input.truncated,
+      ...(input.stats ? { stats: input.stats } : {}),
     },
     meta: { title: input.title, tables: input.tables },
   };

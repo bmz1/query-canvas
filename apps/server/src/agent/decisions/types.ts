@@ -22,7 +22,12 @@ export const DecisionResponseSchema = z.object({
 
 export type DecisionQuestion =
   | { type: 'noul'; instructions: string }
-  | { type: 'choice'; instructions: string; options: string[] };
+  | {
+      type: 'choice';
+      instructions: string;
+      options: string[];
+      optionDescriptions?: Record<string, string>;
+    };
 
 export type DecisionAnswers = z.infer<typeof DecisionResponseSchema>['answers'];
 

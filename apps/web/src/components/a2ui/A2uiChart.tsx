@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useRef, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -26,6 +26,8 @@ import {
   type ValueFormat,
 } from '@chat-with-db/a2ui-catalog';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { A2uiDataTable } from './A2uiDataTable';
+import { ChartControls, exportSvgContainerToPng, type EditableChartType } from './ChartControls';
 import {
   CHART_COLORS,
   CustomTooltip,
@@ -59,6 +61,16 @@ interface A2uiChartProps {
   showLegend?: boolean;
   showGrid?: boolean;
   onAction?: (action: A2uiActionSpec, payload?: Record<string, unknown>) => void;
+  onCrossFilter?: (column: string, value: string) => void;
+  onUpdateSpec?: (patch: {
+    chartType?: EditableChartType;
+    title?: string;
+    showLegend?: boolean;
+    topN?: number | null;
+    asTable?: boolean;
+  }) => void;
+  initialTopN?: number | null;
+  initialAsTable?: boolean;
   clickAction?: A2uiActionSpec;
 }
 
@@ -75,21 +87,36 @@ export const A2uiChart = memo(function A2uiChart({
   showLegend,
   showGrid = true,
   onAction,
+  onCrossFilter,
+  onUpdateSpec,
+  initialTopN = null,
+  initialAsTable = false,
   clickAction,
 }: A2uiChartProps) {
-  const legendVisible = showLegend ?? series.length > 1;
+  const chartContainerRef = useRef<HTMLDivElement | null>(null);
+  const [localType, setLocalType] = useState<EditableChartType>(chartType);
+  const [asTable, setAsTable] = useState(initialAsTable);
+  const [topN, setTopN] = useState<number | null>(initialTopN);
+  const [localLegend, setLocalLegend] = useState<boolean | undefined>(showLegend);
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState(title ?? '');
+
+  // Keep local state in sync when parent surface updates (e.g. server RPC or reload)
+  const effectiveType = onUpdateSpec ? chartType : localType;
+  const legendVisible = localLegend ?? showLegend ?? series.length > 1;
+  const displayedRows = topN ? rows.slice(0, topN) : rows;
   const formatX = (v: unknown) => formatChartAxisX(v, xFormat);
   const formatY = (v: unknown, fmt?: ValueFormat) => formatChartAxisY(v, fmt, yFormat);
 
   // Automatically enable a right-hand Y-axis when series magnitudes diverge (>8x)
   const seriesMaxes = series.map((s) =>
-    rows.reduce((max, r) => {
+    displayedRows.reduce((max, r) => {
       const n = Math.abs(Number(r[s.key]));
       return Number.isFinite(n) && n > max ? n : max;
     }, 0),
   );
   const useDualAxis =
-    (chartType === 'line' || chartType === 'area' || chartType === 'composed') &&
+    (effectiveType === 'line' || effectiveType === 'area' || effectiveType === 'composed') &&
     series.length >= 2 &&
     seriesMaxes[0]! > 0 &&
     seriesMaxes
@@ -103,18 +130,31 @@ export const A2uiChart = memo(function A2uiChart({
     return ratio >= 8 || ratio <= 0.125 ? 'right' : 'left';
   };
   const rightSeries = series.find((s, i) => getAxisId(s, i) === 'right');
+  const isInteractive = Boolean(onCrossFilter || (onAction && clickAction));
 
   const handleClick = (data: unknown) => {
-    if (!onAction || !clickAction) return;
     const record =
       (data as { payload?: Record<string, unknown> })?.payload ?? (data as Record<string, unknown>);
     const val = record?.[xKey];
     if (val === undefined) return;
-    onAction(clickAction, { dimension: xKey, value: val });
+    if (onCrossFilter) {
+      onCrossFilter(xKey, String(val));
+      return;
+    }
+    if (onAction && clickAction) {
+      onAction(clickAction, { dimension: xKey, value: val });
+    }
+  };
+
+  const commitTitleEdit = () => {
+    setEditingTitle(false);
+    const trimmed = titleDraft.trim();
+    if (!trimmed || trimmed === (title ?? '')) return;
+    onUpdateSpec?.({ title: trimmed });
   };
 
   const renderChart = () => {
-    if (rows.length === 0) {
+    if (displayedRows.length === 0) {
       return (
         <div className="flex items-center justify-center h-full text-xs text-muted-foreground">
           No data points to visualize.
@@ -122,13 +162,13 @@ export const A2uiChart = memo(function A2uiChart({
       );
     }
 
-    if (chartType === 'pie' || chartType === 'donut') {
+    if (effectiveType === 'pie' || effectiveType === 'donut') {
       const metric = series[0]!;
-      const total = rows.reduce((sum, r) => {
+      const total = displayedRows.reduce((sum, r) => {
         const n = Number(r[metric.key]);
         return Number.isFinite(n) && n > 0 ? sum + n : sum;
       }, 0);
-      const showSliceLabels = rows.length <= 10;
+      const showSliceLabels = displayedRows.length <= 10;
       const RADIAN = Math.PI / 180;
       const renderSliceLabel = (props: {
         cx?: number;
@@ -149,7 +189,7 @@ export const A2uiChart = memo(function A2uiChart({
         }
         const inner = props.innerRadius ?? 0;
         const outer = props.outerRadius ?? 0;
-        const radius = inner + (outer - inner) * (chartType === 'donut' ? 0.5 : 0.62);
+        const radius = inner + (outer - inner) * (effectiveType === 'donut' ? 0.5 : 0.62);
         const x = props.cx + radius * Math.cos(-props.midAngle * RADIAN);
         const y = props.cy + radius * Math.sin(-props.midAngle * RADIAN);
         return (
@@ -189,23 +229,23 @@ export const A2uiChart = memo(function A2uiChart({
             />
           )}
           <Pie
-            data={rows}
+            data={displayedRows}
             dataKey={metric.key}
             nameKey={xKey}
             cx="50%"
             cy="50%"
-            innerRadius={chartType === 'donut' ? '56%' : 0}
+            innerRadius={effectiveType === 'donut' ? '56%' : 0}
             outerRadius="82%"
-            paddingAngle={chartType === 'donut' ? 2 : 0}
+            paddingAngle={effectiveType === 'donut' ? 2 : 0}
             stroke="var(--card)"
             strokeWidth={2}
             labelLine={false}
             label={showSliceLabels ? renderSliceLabel : false}
             isAnimationActive={false}
             onClick={(d) => handleClick(d)}
-            className={clickAction ? 'cursor-pointer' : undefined}
+            className={isInteractive ? 'cursor-pointer' : undefined}
           >
-            {rows.map((_, idx) => (
+            {displayedRows.map((_, idx) => (
               <Cell key={`cell-${idx}`} fill={PIE_COLORS[idx % PIE_COLORS.length]} />
             ))}
           </Pie>
@@ -213,10 +253,19 @@ export const A2uiChart = memo(function A2uiChart({
       );
     }
 
-    if (chartType === 'horizontal_bar' || chartType === 'stacked_horizontal_bar') {
-      const isStacked = chartType === 'stacked_horizontal_bar';
+    if (effectiveType === 'horizontal_bar' || effectiveType === 'stacked_horizontal_bar') {
+      const isStacked = effectiveType === 'stacked_horizontal_bar';
+      const colorPerBar =
+        !isStacked && series.length === 1 && xFormat !== 'date' && xFormat !== 'datetime';
+      const chartData = colorPerBar
+        ? displayedRows.map((r, rowIdx) => ({ ...r, fill: PIE_COLORS[rowIdx % PIE_COLORS.length] }))
+        : displayedRows;
       return (
-        <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 16, left: 8, bottom: 4 }}>
+        <BarChart
+          data={chartData}
+          layout="vertical"
+          margin={{ top: 4, right: 16, left: 8, bottom: 4 }}
+        >
           {showGrid && (
             <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" horizontal={false} />
           )}
@@ -258,16 +307,25 @@ export const A2uiChart = memo(function A2uiChart({
               radius={isStacked && idx < series.length - 1 ? [0, 0, 0, 0] : [0, 6, 6, 0]}
               isAnimationActive={false}
               onClick={(d) => handleClick(d)}
-              className={clickAction ? 'cursor-pointer' : undefined}
-            />
+              className={isInteractive ? 'cursor-pointer' : undefined}
+            >
+              {colorPerBar &&
+                !s.color &&
+                displayedRows.map((_, rowIdx) => (
+                  <Cell key={`hbar-${rowIdx}`} fill={PIE_COLORS[rowIdx % PIE_COLORS.length]} />
+                ))}
+            </Bar>
           ))}
         </BarChart>
       );
     }
 
-    if (chartType === 'line') {
+    if (effectiveType === 'line') {
       return (
-        <LineChart data={rows} margin={{ top: 8, right: rightSeries ? 8 : 16, left: 0, bottom: 4 }}>
+        <LineChart
+          data={displayedRows}
+          margin={{ top: 8, right: rightSeries ? 8 : 16, left: 0, bottom: 4 }}
+        >
           {showGrid && (
             <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
           )}
@@ -315,7 +373,9 @@ export const A2uiChart = memo(function A2uiChart({
                 strokeWidth={2.25}
                 isAnimationActive={false}
                 dot={
-                  rows.length <= 24 ? { r: 2.5, fill: color, stroke: color, strokeWidth: 0 } : false
+                  displayedRows.length <= 24
+                    ? { r: 2.5, fill: color, stroke: color, strokeWidth: 0 }
+                    : false
                 }
                 activeDot={{ r: 5, fill: color, strokeWidth: 2, stroke: 'var(--card)' }}
               />
@@ -325,12 +385,12 @@ export const A2uiChart = memo(function A2uiChart({
       );
     }
 
-    if (chartType === 'area' || chartType === 'stacked_area') {
-      const isStacked = chartType === 'stacked_area';
+    if (effectiveType === 'area' || effectiveType === 'stacked_area') {
+      const isStacked = effectiveType === 'stacked_area';
       const safeGradId = (key: string) => `grad-${key.replace(/[^a-zA-Z0-9_-]/g, '_')}`;
       return (
         <AreaChart
-          data={rows}
+          data={displayedRows}
           margin={{ top: 8, right: !isStacked && rightSeries ? 8 : 16, left: 0, bottom: 4 }}
         >
           <defs>
@@ -406,7 +466,7 @@ export const A2uiChart = memo(function A2uiChart({
       );
     }
 
-    if (chartType === 'scatter') {
+    if (effectiveType === 'scatter') {
       const yMetric = series[0]!;
       return (
         <ScatterChart margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
@@ -432,14 +492,14 @@ export const A2uiChart = memo(function A2uiChart({
             content={<CustomTooltip series={series} xFormat={xFormat} yFormat={yFormat} />}
             cursor={{ strokeDasharray: '3 3' }}
           />
-          <Scatter data={rows} fill={CHART_COLORS[0]} isAnimationActive={false} />
+          <Scatter data={displayedRows} fill={CHART_COLORS[0]} isAnimationActive={false} />
         </ScatterChart>
       );
     }
 
-    if (chartType === 'composed') {
+    if (effectiveType === 'composed') {
       return (
-        <ComposedChart data={rows} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
+        <ComposedChart data={displayedRows} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
           {showGrid && (
             <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
           )}
@@ -522,9 +582,14 @@ export const A2uiChart = memo(function A2uiChart({
       );
     }
 
-    const isStacked = chartType === 'stacked_bar';
+    const isStacked = effectiveType === 'stacked_bar';
+    const colorPerBar =
+      !isStacked && series.length === 1 && xFormat !== 'date' && xFormat !== 'datetime';
+    const chartData = colorPerBar
+      ? displayedRows.map((r, rowIdx) => ({ ...r, fill: PIE_COLORS[rowIdx % PIE_COLORS.length] }))
+      : displayedRows;
     return (
-      <BarChart data={rows} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
+      <BarChart data={chartData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
         {showGrid && (
           <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" vertical={false} />
         )}
@@ -565,34 +630,120 @@ export const A2uiChart = memo(function A2uiChart({
             radius={isStacked && idx < series.length - 1 ? [0, 0, 0, 0] : [6, 6, 0, 0]}
             isAnimationActive={false}
             onClick={(d) => handleClick(d)}
-            className={clickAction ? 'cursor-pointer' : undefined}
-          />
+            className={isInteractive ? 'cursor-pointer' : undefined}
+          >
+            {colorPerBar &&
+              !s.color &&
+              displayedRows.map((_, rowIdx) => (
+                <Cell key={`bar-${rowIdx}`} fill={PIE_COLORS[rowIdx % PIE_COLORS.length]} />
+              ))}
+          </Bar>
         ))}
       </BarChart>
     );
   };
 
+  const displayChartType = effectiveType;
+  const activeRows = displayedRows;
+
   return (
-    <Card className="overflow-hidden">
-      {(title || subtitle) && (
-        <CardHeader className="flex-row items-center justify-between gap-2 pb-2">
-          <div>
-            {title && <CardTitle>{title}</CardTitle>}
+    <Card className="overflow-hidden group/chart">
+      <CardHeader className="space-y-2 pb-2">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 flex-1">
+            {editingTitle ? (
+              <input
+                type="text"
+                autoFocus
+                value={titleDraft}
+                onChange={(e) => setTitleDraft(e.target.value)}
+                onBlur={commitTitleEdit}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitTitleEdit();
+                  if (e.key === 'Escape') {
+                    setTitleDraft(title ?? '');
+                    setEditingTitle(false);
+                  }
+                }}
+                className="w-full max-w-sm rounded-md border border-ring bg-background px-2 py-0.5 text-sm font-semibold outline-none"
+              />
+            ) : (
+              title && (
+                <CardTitle
+                  className={
+                    onUpdateSpec ? 'cursor-text hover:text-indigo-500 transition-colors' : undefined
+                  }
+                  title={onUpdateSpec ? 'Click to rename chart' : undefined}
+                  onClick={() => {
+                    if (!onUpdateSpec) return;
+                    setTitleDraft(title);
+                    setEditingTitle(true);
+                  }}
+                >
+                  {title}
+                </CardTitle>
+              )
+            )}
             {subtitle && <CardDescription className="mt-1">{subtitle}</CardDescription>}
           </div>
-          {clickAction && (
-            <span className="text-[11px] text-muted-foreground hidden sm:inline">
-              Click a point to drill down
+          {isInteractive && !asTable && (
+            <span className="text-[11px] text-muted-foreground hidden sm:inline shrink-0">
+              {onCrossFilter ? 'Click a bar/point to cross-filter' : 'Click a point to drill down'}
             </span>
           )}
-        </CardHeader>
-      )}
-      <CardContent className="pt-1">
-        <div style={{ width: '100%', height }}>
-          <ResponsiveContainer width="100%" height="100%">
-            {renderChart()}
-          </ResponsiveContainer>
         </div>
+
+        <ChartControls
+          chartType={displayChartType}
+          asTable={asTable}
+          topN={topN}
+          showLegend={legendVisible}
+          onChangeType={(next) => {
+            if (next === 'table') {
+              setAsTable(true);
+              onUpdateSpec?.({ asTable: true });
+            } else {
+              setAsTable(false);
+              setLocalType(next);
+              onUpdateSpec?.({ chartType: next, asTable: false });
+            }
+          }}
+          onChangeTopN={(next) => {
+            setTopN(next);
+            onUpdateSpec?.({ topN: next });
+          }}
+          onToggleLegend={() => {
+            const next = !legendVisible;
+            setLocalLegend(next);
+            onUpdateSpec?.({ showLegend: next });
+          }}
+          onExportPng={() => exportSvgContainerToPng(chartContainerRef.current, title ?? 'chart')}
+        />
+      </CardHeader>
+      <CardContent className="pt-1">
+        {asTable ? (
+          <A2uiDataTable
+            columns={[
+              { key: xKey, label: xKey, format: xFormat },
+              ...series.map((s) => ({
+                key: s.key,
+                label: s.label,
+                format: s.format ?? yFormat,
+                align: 'right' as const,
+              })),
+            ]}
+            rows={activeRows}
+            pageSize={10}
+            searchable={activeRows.length > 5}
+            exportable
+          />
+        ) : (
+          <div ref={chartContainerRef} style={{ width: '100%', height }}>
+            <ResponsiveContainer width="100%" height="100%">
+              {renderChart()}
+            </ResponsiveContainer>
+          </div>
+        )}
       </CardContent>
     </Card>
   );

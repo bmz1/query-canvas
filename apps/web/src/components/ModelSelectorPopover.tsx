@@ -20,6 +20,8 @@ interface ModelSelectorPopoverProps {
   hasActiveKey: boolean;
   position: 'center' | 'docked';
   geminiModels: LlmModelOption[];
+  openaiModels: LlmModelOption[];
+  anthropicModels: LlmModelOption[];
   openRouterModels: LlmModelOption[];
   loadingOpenRouter: boolean;
   onRefreshOpenRouter: () => void;
@@ -34,6 +36,8 @@ export function ModelSelectorPopover({
   hasActiveKey,
   position,
   geminiModels,
+  openaiModels,
+  anthropicModels,
   openRouterModels,
   loadingOpenRouter,
   onRefreshOpenRouter,
@@ -46,9 +50,8 @@ export function ModelSelectorPopover({
   const [filter, setFilter] = useState<ModelFilter>('tools');
 
   const allModels = useMemo(() => {
-    const merged = [...geminiModels, ...openRouterModels];
-    return merged;
-  }, [geminiModels, openRouterModels]);
+    return [...openaiModels, ...anthropicModels, ...geminiModels, ...openRouterModels];
+  }, [openaiModels, anthropicModels, geminiModels, openRouterModels]);
 
   const activeLabel = useMemo(() => {
     const found = allModels.find((m) => m.provider === provider && m.id === model);
@@ -65,10 +68,12 @@ export function ModelSelectorPopover({
       return m.id.toLowerCase().includes(q) || m.label.toLowerCase().includes(q);
     };
     return {
+      openai: openaiModels.filter(matches),
+      anthropic: anthropicModels.filter(matches),
       gemini: geminiModels.filter(matches),
       openrouter: openRouterModels.filter(matches).slice(0, 80),
     };
-  }, [geminiModels, openRouterModels, search, filter]);
+  }, [openaiModels, anthropicModels, geminiModels, openRouterModels, search, filter]);
 
   const handleToggle = () => {
     const next = !open;
@@ -113,7 +118,7 @@ export function ModelSelectorPopover({
                     autoFocus
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder={`Search ${openRouterModels.length + geminiModels.length} models…`}
+                    placeholder={`Search ${openRouterModels.length + geminiModels.length + openaiModels.length + anthropicModels.length} models…`}
                     className="h-7 pl-7 text-xs bg-muted/40 border-transparent focus-visible:border-input"
                   />
                 </div>
@@ -164,6 +169,76 @@ export function ModelSelectorPopover({
 
             {/* List */}
             <div className="flex-1 overflow-y-auto p-1.5 space-y-2">
+              {filtered.openai.length > 0 && (
+                <div className="space-y-0.5">
+                  <div className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    OpenAI API
+                  </div>
+                  {filtered.openai.map((opt) => {
+                    const selected = opt.provider === provider && opt.id === model;
+                    return (
+                      <button
+                        key={`openai:${opt.id}`}
+                        type="button"
+                        onClick={() => {
+                          onSelect('openai', opt.id);
+                          setOpen(false);
+                        }}
+                        className={cn(
+                          'w-full text-left rounded-lg px-2 py-1.5 transition-colors cursor-pointer flex items-center justify-between gap-2',
+                          selected ? 'bg-accent' : 'hover:bg-accent/60',
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-foreground truncate">
+                            {opt.label}
+                          </div>
+                          <div className="text-[10.5px] font-mono text-muted-foreground truncate">
+                            {opt.id}
+                          </div>
+                        </div>
+                        {selected && <Check className="h-3.5 w-3.5 text-foreground shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              {filtered.anthropic.length > 0 && (
+                <div className="space-y-0.5">
+                  <div className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    Anthropic API
+                  </div>
+                  {filtered.anthropic.map((opt) => {
+                    const selected = opt.provider === provider && opt.id === model;
+                    return (
+                      <button
+                        key={`anthropic:${opt.id}`}
+                        type="button"
+                        onClick={() => {
+                          onSelect('anthropic', opt.id);
+                          setOpen(false);
+                        }}
+                        className={cn(
+                          'w-full text-left rounded-lg px-2 py-1.5 transition-colors cursor-pointer flex items-center justify-between gap-2',
+                          selected ? 'bg-accent' : 'hover:bg-accent/60',
+                        )}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs font-medium text-foreground truncate">
+                            {opt.label}
+                          </div>
+                          <div className="text-[10.5px] font-mono text-muted-foreground truncate">
+                            {opt.id}
+                          </div>
+                        </div>
+                        {selected && <Check className="h-3.5 w-3.5 text-foreground shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {filtered.gemini.length > 0 && (
                 <div className="space-y-0.5">
                   <div className="px-2 py-0.5 text-[10px] font-medium uppercase tracking-wider text-muted-foreground">

@@ -19,6 +19,8 @@ export const ChainOfThought = memo(function ChainOfThought({
 
   const running = steps.find((s) => s.status === 'running');
   const hasError = steps.some((s) => s.status === 'error');
+  const lastStep = steps[steps.length - 1];
+  const recovered = hasError && !running && lastStep?.status === 'done';
   const completedCount = steps.filter((s) => s.status === 'done').length;
 
   const totalMs = steps.reduce((acc, s) => acc + (s.durationMs ?? 0), 0);
@@ -26,8 +28,11 @@ export const ChainOfThought = memo(function ChainOfThought({
   let summaryLabel = `Ran ${steps.length} ${stepUnit}`;
   if (running) {
     summaryLabel = running.label;
-  } else if (hasError) {
+  } else if (hasError && !recovered) {
     summaryLabel = `Finished with errors · ${completedCount}/${steps.length} steps`;
+  } else if (recovered && totalMs > 0) {
+    const durationText = totalMs >= 1000 ? `${(totalMs / 1000).toFixed(1)}s` : `${totalMs}ms`;
+    summaryLabel = `Ran ${steps.length} ${stepUnit} in ${durationText} (retried)`;
   } else if (totalMs > 0) {
     const durationText = totalMs >= 1000 ? `${(totalMs / 1000).toFixed(1)}s` : `${totalMs}ms`;
     summaryLabel = `Ran ${steps.length} ${stepUnit} in ${durationText}`;
@@ -36,8 +41,10 @@ export const ChainOfThought = memo(function ChainOfThought({
   let headerIcon = <Check className="h-3.5 w-3.5 text-muted-foreground/75 shrink-0" />;
   if (running) {
     headerIcon = <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground shrink-0" />;
-  } else if (hasError) {
+  } else if (hasError && !recovered) {
     headerIcon = <CircleAlert className="h-3.5 w-3.5 text-destructive shrink-0" />;
+  } else if (recovered) {
+    headerIcon = <Check className="h-3.5 w-3.5 text-amber-500/80 shrink-0" />;
   }
 
   const renderStepIcon = (status: AgentStep['status']) => {
@@ -76,17 +83,17 @@ export const ChainOfThought = memo(function ChainOfThought({
             <div key={step.id} className="flex items-start gap-2 text-xs">
               <div className="mt-0.5 shrink-0">{renderStepIcon(step.status)}</div>
               <div className="min-w-0 flex-1 flex items-baseline justify-between gap-3">
-                <div className="min-w-0">
+                <div className="min-w-0 flex items-baseline gap-1.5 overflow-hidden">
                   <span
                     className={cn(
-                      'text-foreground/85',
+                      'text-foreground/85 shrink-0',
                       step.status === 'running' && 'text-shimmer',
                     )}
                   >
                     {step.label}
                   </span>
                   {step.detail && (
-                    <span className="ml-1.5 text-muted-foreground truncate">{step.detail}</span>
+                    <span className="text-muted-foreground truncate min-w-0">{step.detail}</span>
                   )}
                 </div>
                 {step.durationMs !== undefined && (

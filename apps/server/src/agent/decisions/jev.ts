@@ -9,8 +9,13 @@ function toOpenRouterQuestions(questions: Record<string, DecisionQuestion>) {
       switch (q.type) {
         case 'noul':
           return [id, { type: 'noul', instructions: q.instructions }];
-        case 'choice':
-          return [id, { type: 'choice', instructions: q.instructions, criteria: q.options }];
+        case 'choice': {
+          // OpenRouter Decisions API requires `criteria` as a Record<optionId, description>
+          const criteria = Object.fromEntries(
+            q.options.map((opt) => [opt, q.optionDescriptions?.[opt] ?? opt]),
+          );
+          return [id, { type: 'choice', instructions: q.instructions, criteria }];
+        }
       }
     }),
   );

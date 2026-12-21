@@ -1,6 +1,7 @@
 import type { A2uiComponent, A2uiServerMessage } from '@chat-with-db/a2ui-catalog';
 
-export type LlmProviderId = 'gemini' | 'openrouter';
+export type DatabaseEngine = 'postgres' | 'clickhouse';
+export type LlmProviderId = 'gemini' | 'openrouter' | 'openai' | 'anthropic';
 export type DecisionProviderSelection = 'auto' | 'gemini' | 'openrouter' | 'none';
 
 export interface LlmModelOption {
@@ -19,13 +20,19 @@ export interface SettingsResponse {
   defaultProvider: LlmProviderId;
   defaultGeminiModel: string;
   defaultOpenRouterModel: string;
+  defaultOpenaiModel: string;
+  defaultAnthropicModel: string;
   decisionProvider: DecisionProviderSelection;
   decisionGeminiModel: string;
   decisionOpenRouterModel: string;
   hasGeminiKey: boolean;
   hasOpenRouterKey: boolean;
+  hasOpenaiKey: boolean;
+  hasAnthropicKey: boolean;
   geminiKeyHint: string;
   openRouterKeyHint: string;
+  openaiKeyHint: string;
+  anthropicKeyHint: string;
   models: LlmModelOption[];
   sqlMaxRows: number;
   sqlStatementTimeoutMs: number;
@@ -34,6 +41,7 @@ export interface SettingsResponse {
 export interface ConnectionSummary {
   id: string;
   name: string;
+  engine: DatabaseEngine;
   color: string;
   host: string;
   port: number;
@@ -152,4 +160,31 @@ export interface QueryPreviewResult {
   truncated: boolean;
   executionMs: number;
   tables: string[];
+  stats?: {
+    rowsRead?: number;
+    bytesRead?: number;
+    elapsedSec?: number;
+  };
+}
+
+export interface SemanticMetricRecord {
+  id: string;
+  connectionId: string;
+  name: string;
+  displayName: string;
+  sqlExpression: string;
+  tableName: string | null;
+  filterClause: string | null;
+  defaultDateColumn: string | null;
+  format: 'currency' | 'currency_cents' | 'number' | 'compact' | 'percent' | 'percent_ratio';
+  synonyms: string[];
+  description: string | null;
+  updatedAt: string;
+}
+
+export interface GalleryLayout {
+  viewMode: 'grid' | 'canvas';
+  order: string[];
+  spans: Record<string, 1 | 2>;
+  dateRange: 'all' | '30d' | '90d' | '12m' | 'ytd';
 }

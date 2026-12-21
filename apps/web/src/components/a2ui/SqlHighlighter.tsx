@@ -99,9 +99,21 @@ interface SqlInspectorCardProps {
   executionMs?: number;
   rowCount?: number;
   truncated?: boolean;
+  stats?: {
+    rowsRead?: number;
+    bytesRead?: number;
+    elapsedSec?: number;
+  };
   tables?: string[];
   defaultOpen?: boolean;
   onOpenInEditor?: (sql: string) => void;
+}
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
 export function SqlInspectorCard({
@@ -110,6 +122,7 @@ export function SqlInspectorCard({
   executionMs,
   rowCount,
   truncated,
+  stats,
   tables,
   defaultOpen = false,
   onOpenInEditor,
@@ -153,6 +166,12 @@ export function SqlInspectorCard({
             >
               {rowCount.toLocaleString('en-US')} row{rowCount === 1 ? '' : 's'}
               {truncated ? ' (capped)' : ''}
+            </Badge>
+          )}
+          {stats?.rowsRead !== undefined && (
+            <Badge variant="outline" className="font-mono text-[10px] py-0 tabular-nums">
+              {stats.rowsRead.toLocaleString('en-US')} read
+              {stats.bytesRead !== undefined ? ` · ${formatBytes(stats.bytesRead)}` : ''}
             </Badge>
           )}
         </div>

@@ -99,7 +99,13 @@ export function CustomTooltip({
   showTotal = false,
 }: {
   active?: boolean;
-  payload?: Array<{ name?: string; value?: unknown; dataKey?: string; color?: string }>;
+  payload?: Array<{
+    name?: string;
+    value?: unknown;
+    dataKey?: string;
+    color?: string;
+    payload?: { fill?: string };
+  }>;
   label?: unknown;
   series: ChartSeries[];
   xFormat?: ValueFormat;
@@ -134,7 +140,8 @@ export function CustomTooltip({
                 <span
                   className="inline-block h-2 w-2 rounded-full shrink-0"
                   style={{
-                    backgroundColor: entry.color || CHART_COLORS[idx % CHART_COLORS.length],
+                    backgroundColor:
+                      entry.payload?.fill || entry.color || CHART_COLORS[idx % CHART_COLORS.length],
                   }}
                 />
                 <span>{s?.label ?? entry.name}</span>

@@ -18,6 +18,12 @@ export const threadRoute = createRoute({
   component: () => null,
 });
 
+export const galleryRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/gallery',
+  component: () => null,
+});
+
 const catchAllRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '$',
@@ -26,7 +32,7 @@ const catchAllRoute = createRoute({
   },
 });
 
-const routeTree = rootRoute.addChildren([indexRoute, threadRoute, catchAllRoute]);
+const routeTree = rootRoute.addChildren([indexRoute, threadRoute, galleryRoute, catchAllRoute]);
 
 export const router = createRouter({
   routeTree,

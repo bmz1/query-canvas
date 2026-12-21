@@ -32,8 +32,8 @@ export function WelcomeView({
               Chat with your database
             </h1>
             <p className="text-sm text-muted-foreground leading-relaxed">
-              Connect PostgreSQL locally, discover tables and relationships, and explore your data
-              with A2UI charts and tables.
+              Connect PostgreSQL or ClickHouse locally, discover tables and columns, and explore
+              your data with A2UI charts and tables.
             </p>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-2.5">
@@ -47,7 +47,7 @@ export function WelcomeView({
             </Button>
             <Button size="lg" variant="outline" onClick={onOpenWizard}>
               <Plus className="h-4 w-4" />
-              Connect Postgres
+              Connect database
             </Button>
           </div>
         </div>

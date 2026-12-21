@@ -3,6 +3,7 @@ import cors from '@fastify/cors';
 import { ConnectionPoolManager } from '@chat-with-db/db-core';
 import { appDb, runMigrations } from './db.js';
 import { env } from './env.js';
+import { registerErrorHandler } from './error-handler.js';
 import { registerRoutes } from './routes/index.js';
 
 async function main() {
@@ -16,6 +17,7 @@ async function main() {
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
   });
 
+  registerErrorHandler(app);
   await registerRoutes(app, { poolManager });
 
   const close = async () => {

@@ -2,10 +2,10 @@ import crypto from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import {
   diffSchemas,
-  parsePostgresUri,
-  testPostgresConnection,
+  parseConnectionUri,
+  testDatabaseConnection,
   type ConnectionPoolManager,
-  type PostgresConnectionConfig,
+  type DatabaseConnectionConfig,
 } from '@chat-with-db/db-core';
 import { buildSchemaAwareStarters } from '../agent/orchestrator.js';
 import {
@@ -30,6 +30,18 @@ import {
 } from '../schemas.js';
 import { encryptSecret } from '../vault.js';
 
+function resolveDefaultPort(
+  engine: 'postgres' | 'clickhouse',
+  sslMode: 'disable' | 'require' | 'verify-full',
+): number {
+  switch (engine) {
+    case 'clickhouse':
+      return sslMode === 'disable' ? 8123 : 8443;
+    case 'postgres':
+      return 5432;
+  }
+}
+
 export async function registerConnectionRoutes(
   app: FastifyInstance,
   poolManager: ConnectionPoolManager,
@@ -37,7 +49,7 @@ export async function registerConnectionRoutes(
   app.post('/api/connections/parse-uri', async (req, reply) => {
     const { uri } = ParseUriSchema.parse(req.body);
     try {
-      return { ok: true, config: parsePostgresUri(uri) };
+      return { ok: true, config: parseConnectionUri(uri) };
     } catch (err) {
       return reply
         .code(400)
@@ -47,22 +59,27 @@ export async function registerConnectionRoutes(
 
   app.post('/api/connections/test', async (req) => {
     const body = TestConnectionSchema.parse(req.body);
-    let cfg: PostgresConnectionConfig;
+    let cfg: DatabaseConnectionConfig;
     if (body.connectionId) {
       const existing = await getConnectionById(body.connectionId);
       if (!existing) return { ok: false, latencyMs: 0, error: 'Connection not found.' };
       cfg = toPoolConfig(existing);
     } else {
+      const engine = body.engine ?? 'postgres';
+      const sslMode = body.sslMode ?? 'disable';
+      const defaultPort = resolveDefaultPort(engine, sslMode);
+      const defaultDb = engine === 'clickhouse' ? 'default' : 'postgres';
       cfg = {
+        engine,
         host: body.host || 'localhost',
-        port: body.port || 5432,
-        database: body.database || 'postgres',
-        username: body.username || 'postgres',
+        port: body.port || defaultPort,
+        database: body.database || defaultDb,
+        username: body.username || defaultDb,
         password: body.password || '',
-        sslMode: body.sslMode || 'disable',
+        sslMode,
       };
     }
-    return testPostgresConnection(cfg);
+    return testDatabaseConnection(cfg);
   });
 
   app.get('/api/connections', async () => {
@@ -79,9 +96,12 @@ export async function registerConnectionRoutes(
   app.post('/api/connections', async (req, reply) => {
     const input = ConnectionInputSchema.parse(req.body);
     const id = `conn_${crypto.randomUUID().slice(0, 12)}`;
-    const cfg: PostgresConnectionConfig = {
+    const defaultPort = resolveDefaultPort(input.engine, input.sslMode);
+    const resolvedPort = input.port ?? defaultPort;
+    const cfg: DatabaseConnectionConfig = {
+      engine: input.engine,
       host: input.host,
-      port: input.port,
+      port: resolvedPort,
       database: input.database,
       username: input.username,
       password: input.password,
@@ -95,15 +115,16 @@ export async function registerConnectionRoutes(
 
       await appDb.query(
         `INSERT INTO connections (
-           id, name, color, host, port, database_name, username, encrypted_password,
+           id, name, engine, color, host, port, database_name, username, encrypted_password,
            ssl_mode, privacy_mode, is_sample, is_read_only_role, postgres_version, status
-         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,false,$11,$12,'connected')`,
+         ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,false,$12,$13,'connected')`,
         [
           id,
           input.name,
+          input.engine,
           input.color,
           input.host,
-          input.port,
+          resolvedPort,
           input.database,
           input.username,
           encryptSecret(input.password),
@@ -151,7 +172,8 @@ export async function registerConnectionRoutes(
     }
 
     const id = 'conn_sample_northstar';
-    const cfg: PostgresConnectionConfig = {
+    const cfg: DatabaseConnectionConfig = {
+      engine: 'postgres',
       host: '127.0.0.1',
       port: env.samplePgPort,
       database: 'northstar_analytics',

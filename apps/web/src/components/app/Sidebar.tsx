@@ -2,9 +2,9 @@ import { useState } from 'react';
 import {
   ChevronDown,
   Database,
+  LayoutGrid,
   Moon,
   PanelLeft,
-  Pin,
   Plus,
   Search,
   Settings,
@@ -13,12 +13,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import type {
-  ConnectionSummary,
-  ConversationSummary,
-  SettingsResponse,
-  SurfaceRecord,
-} from '@/lib/types';
+import type { ConnectionSummary, ConversationSummary, SettingsResponse } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface SidebarProps {
@@ -34,8 +29,9 @@ interface SidebarProps {
   activeConversationId: string | null;
   onSelectConversation: (id: string) => void;
   onDeleteConversation: (id: string) => Promise<void>;
-  artifacts: SurfaceRecord[];
-  onOpenArtifact: (surfaceId: string) => void;
+  savedCount: number;
+  isGalleryActive: boolean;
+  onOpenGallery: () => void;
   onNewChat: () => void;
   onOpenCommand: () => void;
   onOpenSettings: () => void;
@@ -57,8 +53,9 @@ export function Sidebar({
   activeConversationId,
   onSelectConversation,
   onDeleteConversation,
-  artifacts,
-  onOpenArtifact,
+  savedCount,
+  isGalleryActive,
+  onOpenGallery,
   onNewChat,
   onOpenCommand,
   onOpenSettings,
@@ -109,6 +106,25 @@ export function Sidebar({
           <span className="ml-auto text-[10px] font-mono text-muted-foreground/70">⌘K</span>
         </button>
 
+        <button
+          type="button"
+          onClick={onOpenGallery}
+          className={cn(
+            'w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors cursor-pointer',
+            isGalleryActive
+              ? 'bg-accent text-foreground font-medium'
+              : 'text-muted-foreground hover:bg-accent hover:text-foreground',
+          )}
+        >
+          <LayoutGrid className="h-3.5 w-3.5" />
+          <span>Gallery</span>
+          {savedCount > 0 && (
+            <span className="ml-auto rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-foreground/80">
+              {savedCount}
+            </span>
+          )}
+        </button>
+
         {/* Compact Database Switcher Dropdown */}
         <div className="relative pt-2">
           <div className="px-2.5 pb-1 text-[10.5px] font-medium text-muted-foreground/80">
@@ -128,6 +144,11 @@ export function Sidebar({
                 <span className="truncate flex-1 text-left font-medium text-foreground">
                   {activeConnection.name}
                 </span>
+                {activeConnection.engine === 'clickhouse' && (
+                  <span className="text-[9.5px] font-mono px-1 rounded bg-muted text-muted-foreground shrink-0">
+                    CH
+                  </span>
+                )}
                 <ChevronDown className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
               </>
             ) : (
@@ -161,6 +182,11 @@ export function Sidebar({
                       style={{ backgroundColor: conn.color }}
                     />
                     <span className="truncate flex-1">{conn.name}</span>
+                    {conn.engine === 'clickhouse' && (
+                      <span className="text-[9.5px] font-mono px-1 rounded bg-muted text-muted-foreground group-hover:hidden">
+                        CH
+                      </span>
+                    )}
                     <span className="text-[10px] opacity-60 tabular-nums group-hover:hidden">
                       {conn.tableCount}t
                     </span>
@@ -187,7 +213,7 @@ export function Sidebar({
                   className="w-full flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs font-medium text-foreground hover:bg-accent cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
-                  Add PostgreSQL DB
+                  Add database
                 </button>
               </div>
             </>
@@ -195,27 +221,8 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Thread History & Pinned Artifacts */}
+      {/* Thread History */}
       <div className="flex-1 overflow-y-auto px-2 py-4 space-y-4">
-        {artifacts.length > 0 && (
-          <div className="space-y-0.5">
-            <div className="px-2.5 pb-1 text-[10.5px] font-medium text-muted-foreground/80">
-              Pinned
-            </div>
-            {artifacts.map((art) => (
-              <button
-                key={art.surfaceId}
-                type="button"
-                onClick={() => onOpenArtifact(art.surfaceId)}
-                className="w-full flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] text-foreground/80 hover:bg-accent transition-colors cursor-pointer text-left"
-              >
-                <Pin className="h-3 w-3 text-muted-foreground shrink-0" />
-                <span className="truncate">{art.title || 'Pinned Dashboard'}</span>
-              </button>
-            ))}
-          </div>
-        )}
-
         {groupedConversations.length === 0 ? (
           <div className="px-2.5 pt-2 text-[12px] text-muted-foreground/65">
             Recent chats appear here
@@ -232,7 +239,7 @@ export function Sidebar({
                   onClick={() => onSelectConversation(conv.id)}
                   className={cn(
                     'group flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-[13px] cursor-pointer transition-colors',
-                    activeConversationId === conv.id
+                    !isGalleryActive && activeConversationId === conv.id
                       ? 'bg-accent text-foreground font-medium'
                       : 'text-foreground/75 hover:bg-accent/60 hover:text-foreground',
                   )}
@@ -268,7 +275,10 @@ export function Sidebar({
           <span
             className={cn(
               'ml-auto h-1.5 w-1.5 rounded-full',
-              settings?.hasGeminiKey || settings?.hasOpenRouterKey
+              settings?.hasGeminiKey ||
+                settings?.hasOpenRouterKey ||
+                settings?.hasOpenaiKey ||
+                settings?.hasAnthropicKey
                 ? 'bg-emerald-500'
                 : 'bg-amber-500',
             )}

@@ -84,20 +84,47 @@ function guessFormat(
   return 'text';
 }
 
-/** Normalize pg row values (convert numeric strings/Dates cleanly for charts & tables). */
-export function normalizeRowsAndStats(
-  fields: FieldDef[],
+/** Unwrap ClickHouse Nullable(...) and LowCardinality(...) wrappers to inspect base type. */
+export function unwrapClickHouseType(rawType: string): {
+  baseType: string;
+  isNullable: boolean;
+} {
+  let baseType = rawType.trim();
+  let isNullable = false;
+  while (true) {
+    const lowCard = baseType.match(/^LowCardinality\(([\s\S]+)\)$/i);
+    if (lowCard) {
+      baseType = lowCard[1]!.trim();
+      continue;
+    }
+    const nullable = baseType.match(/^Nullable\(([\s\S]+)\)$/i);
+    if (nullable) {
+      isNullable = true;
+      baseType = nullable[1]!.trim();
+      continue;
+    }
+    break;
+  }
+  return { baseType, isNullable };
+}
+
+function inferClickHouseSemanticType(
+  rawType: string,
+  name: string,
+  sampleValues: unknown[],
+): QueryColumnMeta['semanticType'] {
+  const { baseType } = unwrapClickHouseType(rawType);
+  if (/^Bool$/i.test(baseType)) return 'boolean';
+  if (/^(Date|Date32|DateTime|DateTime64)\b/i.test(baseType)) return 'date';
+  if (/^(U?Int(8|16|32|64|128|256)|Float(32|64)|Decimal)/i.test(baseType)) return 'number';
+  return inferSemanticType(name, undefined, sampleValues);
+}
+
+function buildColumnsAndNormalizeRows(
+  colNames: string[],
+  semanticByCol: Map<string, QueryColumnMeta['semanticType']>,
   rawRows: Record<string, unknown>[],
 ): { columns: QueryColumnMeta[]; rows: Record<string, unknown>[] } {
-  const colNames = fields.length > 0 ? fields.map((f) => f.name) : Object.keys(rawRows[0] ?? {});
-  const fieldByName = new Map(fields.map((f) => [f.name, f]));
-
-  const semanticByCol = new Map<string, QueryColumnMeta['semanticType']>();
-  for (const col of colNames) {
-    const sample = rawRows.slice(0, 25).map((r) => r[col]);
-    semanticByCol.set(col, inferSemanticType(col, fieldByName.get(col), sample));
-  }
-
   const normalizedRows = rawRows.map((row) => {
     const out: Record<string, unknown> = {};
     for (const col of colNames) {
@@ -166,4 +193,39 @@ export function normalizeRowsAndStats(
   });
 
   return { columns, rows: normalizedRows };
+}
+
+/** Normalize pg row values (convert numeric strings/Dates cleanly for charts & tables). */
+export function normalizeRowsAndStats(
+  fields: FieldDef[],
+  rawRows: Record<string, unknown>[],
+): { columns: QueryColumnMeta[]; rows: Record<string, unknown>[] } {
+  const colNames = fields.length > 0 ? fields.map((f) => f.name) : Object.keys(rawRows[0] ?? {});
+  const fieldByName = new Map(fields.map((f) => [f.name, f]));
+
+  const semanticByCol = new Map<string, QueryColumnMeta['semanticType']>();
+  for (const col of colNames) {
+    const sample = rawRows.slice(0, 25).map((r) => r[col]);
+    semanticByCol.set(col, inferSemanticType(col, fieldByName.get(col), sample));
+  }
+
+  return buildColumnsAndNormalizeRows(colNames, semanticByCol, rawRows);
+}
+
+/** Normalize ClickHouse JSON format rows (coerces Int64/UInt64/Decimal strings cleanly). */
+export function normalizeClickHouseRowsAndStats(
+  meta: Array<{ name: string; type: string }>,
+  rawRows: Record<string, unknown>[],
+): { columns: QueryColumnMeta[]; rows: Record<string, unknown>[] } {
+  const colNames = meta.length > 0 ? meta.map((m) => m.name) : Object.keys(rawRows[0] ?? {});
+  const typeByName = new Map(meta.map((m) => [m.name, m.type]));
+
+  const semanticByCol = new Map<string, QueryColumnMeta['semanticType']>();
+  for (const col of colNames) {
+    const sample = rawRows.slice(0, 25).map((r) => r[col]);
+    const chType = typeByName.get(col) ?? '';
+    semanticByCol.set(col, inferClickHouseSemanticType(chType, col, sample));
+  }
+
+  return buildColumnsAndNormalizeRows(colNames, semanticByCol, rawRows);
 }

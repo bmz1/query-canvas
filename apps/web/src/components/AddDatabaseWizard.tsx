@@ -29,6 +29,7 @@ import { Switch } from '@/components/ui/primitives';
 import { api } from '@/lib/api';
 import type {
   ConnectionSummary,
+  DatabaseEngine,
   DiscoveredObject,
   DiscoveredSchema,
   PrivilegeAudit,
@@ -38,12 +39,16 @@ import { toast } from 'sonner';
 
 const DB_COLORS = ['#6366f1', '#10b981', '#0ea5e9', '#f59e0b', '#ec4899', '#71717a'];
 
-const RO_ROLE_SNIPPET = `CREATE ROLE chatdb_ro WITH LOGIN PASSWORD 'change_me';
+const PG_RO_ROLE_SNIPPET = `CREATE ROLE chatdb_ro WITH LOGIN PASSWORD 'change_me';
 GRANT CONNECT ON DATABASE your_db TO chatdb_ro;
 GRANT USAGE ON SCHEMA public TO chatdb_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO chatdb_ro;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT ON TABLES TO chatdb_ro;
 ALTER ROLE chatdb_ro SET default_transaction_read_only = on;`;
+
+const CH_RO_ROLE_SNIPPET = `CREATE USER chatdb_ro IDENTIFIED WITH sha256_password BY 'change_me'
+  SETTINGS readonly = 1;
+GRANT SELECT ON your_db.* TO chatdb_ro;`;
 
 const STEPS = [
   { n: 1 as const, label: 'Connect' },
@@ -65,6 +70,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
   const [showHelper, setShowHelper] = useState(false);
   const [copiedSql, setCopiedSql] = useState(false);
 
+  const [engine, setEngine] = useState<DatabaseEngine>('postgres');
   const [name, setName] = useState('');
   const [color, setColor] = useState('#6366f1');
   const [host, setHost] = useState('localhost');
@@ -74,6 +80,25 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
   const [password, setPassword] = useState('');
   const [sslMode, setSslMode] = useState<'disable' | 'require' | 'verify-full'>('disable');
   const [privacyMode, setPrivacyMode] = useState<'schema_only' | 'sample_rows'>('schema_only');
+
+  const isClickHouse = engine === 'clickhouse';
+  const engineLabel = isClickHouse ? 'ClickHouse' : 'PostgreSQL';
+  const roSnippet = isClickHouse ? CH_RO_ROLE_SNIPPET : PG_RO_ROLE_SNIPPET;
+
+  const handleSelectEngine = (next: DatabaseEngine) => {
+    setEngine(next);
+    setTestError(null);
+    setTestResult(null);
+    if (next === 'clickhouse') {
+      if (port === '5432' || !port) setPort('8123');
+      if (database === 'postgres' || !database) setDatabase('default');
+      if (username === 'postgres' || !username) setUsername('default');
+    } else {
+      if (port === '8123' || port === '8443' || !port) setPort('5432');
+      if (database === 'default' || !database) setDatabase('postgres');
+      if (username === 'default' || !username) setUsername('postgres');
+    }
+  };
 
   const [testing, setTesting] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
@@ -109,17 +134,23 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
     if (!uriInput.trim()) return;
     try {
       const res = await api.parseUri(uriInput.trim());
+      const parsedEngine = res.config.engine ?? engine;
+      setEngine(parsedEngine);
       setHost(res.config.host);
       setPort(String(res.config.port));
       setDatabase(res.config.database);
       setUsername(res.config.username);
       setPassword(res.config.password);
       setSslMode(res.config.sslMode);
-      if (!name) setName(res.config.database || 'Postgres DB');
+      if (!name) {
+        setName(
+          res.config.database || (parsedEngine === 'clickhouse' ? 'ClickHouse DB' : 'Postgres DB'),
+        );
+      }
       setInputMode('form');
       toast.success('Parsed connection URI');
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : 'Invalid PostgreSQL URI');
+      toast.error(err instanceof Error ? err.message : 'Invalid connection URI');
     }
   };
 
@@ -148,8 +179,9 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
     setTestResult(null);
     try {
       const res = await api.testConnection({
+        engine,
         host,
-        port: Number(port) || 5432,
+        port: Number(port) || (isClickHouse ? 8123 : 5432),
         database,
         username,
         password,
@@ -172,10 +204,12 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
     setTestError(null);
     try {
       const res = await api.createConnection({
-        name: name.trim() || database || 'Postgres Database',
+        name:
+          name.trim() || database || (isClickHouse ? 'ClickHouse Database' : 'Postgres Database'),
+        engine,
         color,
         host: host.trim(),
-        port: Number(port) || 5432,
+        port: Number(port) || (isClickHouse ? 8123 : 5432),
         database: database.trim(),
         username: username.trim(),
         password,
@@ -236,9 +270,10 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
       <DialogContent className="max-w-[580px]">
         <DialogHeader className="border-b border-border/80 space-y-3">
           <div>
-            <DialogTitle>Connect PostgreSQL</DialogTitle>
+            <DialogTitle>Connect database</DialogTitle>
             <DialogDescription>
-              Read-only connection with automatic table &amp; column discovery.
+              Read-only PostgreSQL or ClickHouse connection with automatic table &amp; column
+              discovery.
             </DialogDescription>
           </div>
 
@@ -279,29 +314,53 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
         <div className="overflow-y-auto flex-1 min-h-0">
           {step === 1 && (
             <div className="px-6 py-4 space-y-4">
-              {/* Quiet one-click sample shortcut */}
-              <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/50 px-3.5 py-2.5">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <Database className="h-4 w-4 text-emerald-500 shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-medium text-foreground">
-                      Northstar Cloud (Sample)
-                    </div>
-                    <div className="text-[11px] text-muted-foreground truncate">
-                      Docker Postgres · 9 tables, 2 views, read-only role
+              {/* Engine switcher */}
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-muted p-1 text-xs font-medium">
+                {[
+                  { id: 'postgres' as const, label: 'PostgreSQL' },
+                  { id: 'clickhouse' as const, label: 'ClickHouse' },
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectEngine(item.id)}
+                    className={cn(
+                      'rounded-md px-3 py-1.5 transition-all cursor-pointer',
+                      engine === item.id
+                        ? 'bg-background text-foreground shadow-xs'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+
+              {/* Quiet one-click sample shortcut (Postgres) */}
+              {!isClickHouse && (
+                <div className="flex items-center justify-between gap-3 rounded-lg bg-muted/50 px-3.5 py-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Database className="h-4 w-4 text-emerald-500 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-medium text-foreground">
+                        Northstar Cloud (Sample)
+                      </div>
+                      <div className="text-[11px] text-muted-foreground truncate">
+                        Docker Postgres · 9 tables, 2 views, read-only role
+                      </div>
                     </div>
                   </div>
+                  <Button
+                    size="xs"
+                    variant="outline"
+                    onClick={handleConnectSample}
+                    disabled={discovering}
+                  >
+                    {discovering ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
+                    Load
+                  </Button>
                 </div>
-                <Button
-                  size="xs"
-                  variant="outline"
-                  onClick={handleConnectSample}
-                  disabled={discovering}
-                >
-                  {discovering ? <Loader2 className="h-3 w-3 animate-spin" /> : null}
-                  Load
-                </Button>
-              </div>
+              )}
 
               {/* Mode toggle */}
               <div className="inline-flex rounded-lg bg-muted p-0.5 text-xs font-medium">
@@ -325,12 +384,16 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
               {inputMode === 'uri' ? (
                 <div className="space-y-2.5">
                   <label className="text-[11.5px] font-medium text-muted-foreground block">
-                    PostgreSQL URI
+                    {engineLabel} URI
                   </label>
                   <Input
                     value={uriInput}
                     onChange={(e) => setUriInput(e.target.value)}
-                    placeholder="postgres://user:password@localhost:5432/database"
+                    placeholder={
+                      isClickHouse
+                        ? 'clickhouse://default:password@localhost:8123/default'
+                        : 'postgres://user:password@localhost:5432/database'
+                    }
                     className="font-mono text-xs h-9 bg-muted/40 border-transparent focus-visible:border-input"
                   />
                   <Button size="sm" variant="secondary" onClick={handleParseUri}>
@@ -388,7 +451,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                       <Input
                         value={port}
                         onChange={(e) => setPort(e.target.value)}
-                        placeholder="5432"
+                        placeholder={isClickHouse ? '8123' : '5432'}
                         className="font-mono text-xs h-9 bg-muted/40 border-transparent focus-visible:border-input"
                       />
                     </div>
@@ -402,7 +465,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                       <Input
                         value={database}
                         onChange={(e) => setDatabase(e.target.value)}
-                        placeholder="postgres"
+                        placeholder={isClickHouse ? 'default' : 'postgres'}
                         className="font-mono text-xs h-9 bg-muted/40 border-transparent focus-visible:border-input"
                       />
                     </div>
@@ -467,18 +530,18 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                 >
                   {showHelper
                     ? 'Hide read-only role SQL'
-                    : 'Need a read-only PostgreSQL role? Show SQL'}
+                    : `Need a read-only ${engineLabel} user? Show SQL`}
                 </button>
                 {showHelper && (
                   <div className="mt-2 rounded-lg bg-muted/50 p-3 space-y-2">
                     <pre className="font-mono text-[10.5px] leading-relaxed overflow-x-auto text-muted-foreground">
-                      {RO_ROLE_SNIPPET}
+                      {roSnippet}
                     </pre>
                     <Button
                       size="xs"
                       variant="ghost"
                       onClick={async () => {
-                        await navigator.clipboard.writeText(RO_ROLE_SNIPPET);
+                        await navigator.clipboard.writeText(roSnippet);
                         setCopiedSql(true);
                         setTimeout(() => setCopiedSql(false), 1500);
                       }}
@@ -506,7 +569,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                       Connected to {database}
                     </div>
                     <div className="text-[11.5px] font-mono text-muted-foreground">
-                      PostgreSQL {testResult?.audit?.postgresVersion} · {host}:{port}
+                      {engineLabel} {testResult?.audit?.postgresVersion} · {host}:{port}
                     </div>
                   </div>
                 </div>
@@ -532,8 +595,11 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                     <div>
                       <div className="font-medium text-foreground">Write-capable role detected</div>
                       <div className="text-muted-foreground mt-0.5">
-                        QueryCanvas still enforces AST validation and{' '}
-                        <code className="font-mono">BEGIN READ ONLY</code> transactions.
+                        QueryCanvas still enforces read-only SQL validation and{' '}
+                        <code className="font-mono">
+                          {isClickHouse ? 'readonly=1' : 'BEGIN READ ONLY'}
+                        </code>
+                        {isClickHouse ? ' HTTP query settings.' : ' transactions.'}
                       </div>
                     </div>
                   </>
@@ -548,7 +614,7 @@ export function AddDatabaseWizard({ open, onOpenChange, onConnected }: AddDataba
                       id: 'schema_only' as const,
                       icon: Lock,
                       title: 'Schema-only (recommended)',
-                      desc: 'Only schema & stats go to the LLM. Real Postgres rows stay local and inject directly into A2UI dataModel.',
+                      desc: 'Only schema & stats go to the LLM. Real rows stay local and inject directly into A2UI dataModel.',
                     },
                     {
                       id: 'sample_rows' as const,

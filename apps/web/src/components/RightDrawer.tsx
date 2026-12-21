@@ -117,7 +117,12 @@ export function RightDrawer({
         </Button>
       </div>
 
-      <div className="flex-1 overflow-y-auto">
+      <div
+        className={cn(
+          'flex-1 min-h-0',
+          tab === 'schema' ? 'overflow-hidden flex flex-col' : 'overflow-y-auto',
+        )}
+      >
         {tab === 'schema' && (
           <SchemaTab
             connection={connection}

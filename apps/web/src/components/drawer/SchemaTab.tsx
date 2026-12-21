@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AtSign,
   ChevronDown,
@@ -6,6 +6,7 @@ import {
   Eye,
   Key,
   Link2,
+  Loader2,
   RefreshCw,
   Search,
 } from 'lucide-react';
@@ -41,13 +42,17 @@ export function SchemaTab({
   const [lastDiff, setLastDiff] = useState<SchemaDiff | null>(null);
   const [preview, setPreview] = useState<{ label: string; data: QueryPreviewResult } | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewTarget, setPreviewTarget] = useState<string | null>(null);
+  const initializedConnectionId = useRef<string | null>(null);
 
   useEffect(() => {
-    if (schema?.objects.length && expanded.size === 0) {
-      const orders = schema.objects.find((o) => o.tableName === 'orders') ?? schema.objects[0]!;
-      setExpanded(new Set([`${orders.schemaName}.${orders.tableName}`]));
-    }
-  }, [schema, expanded.size]);
+    const connId = connection?.id ?? null;
+    if (!connId || !schema?.objects.length) return;
+    if (initializedConnectionId.current === connId) return;
+    initializedConnectionId.current = connId;
+    const orders = schema.objects.find((o) => o.tableName === 'orders') ?? schema.objects[0]!;
+    setExpanded(new Set([`${orders.schemaName}.${orders.tableName}`]));
+  }, [connection?.id, schema]);
 
   const filteredObjects = useMemo(() => {
     if (!schema) return [];
@@ -87,11 +92,19 @@ export function SchemaTab({
 
   const handlePreview = async (schemaName: string, tableName: string) => {
     if (!connection) return;
+    const target = `${schemaName}.${tableName}`;
+    if (!previewLoading && previewTarget === target && preview) {
+      setPreview(null);
+      setPreviewTarget(null);
+      return;
+    }
+    setPreviewTarget(target);
     setPreviewLoading(true);
     try {
       const res = await api.previewTable(connection.id, schemaName, tableName);
-      setPreview({ label: `${schemaName}.${tableName}`, data: res });
+      setPreview({ label: target, data: res });
     } catch (err) {
+      setPreviewTarget(null);
       toast.error(err instanceof Error ? err.message : 'Preview failed');
     } finally {
       setPreviewLoading(false);
@@ -107,8 +120,8 @@ export function SchemaTab({
   }
 
   return (
-    <div className="flex flex-col">
-      <div className="sticky top-0 z-10 bg-background/95 backdrop-blur-sm px-3 py-2.5 border-b border-border flex items-center gap-2">
+    <div className="h-full flex flex-col min-h-0">
+      <div className="shrink-0 bg-background/95 backdrop-blur-sm px-3 py-2.5 border-b border-border flex items-center gap-2">
         <div className="relative flex-1">
           <Search className="h-3.5 w-3.5 text-muted-foreground absolute left-2.5 top-1/2 -translate-y-1/2" />
           <Input
@@ -138,7 +151,7 @@ export function SchemaTab({
           lastDiff.addedColumns.length +
           lastDiff.removedColumns.length >
           0 && (
-          <div className="mx-3 mt-2 rounded-lg bg-accent px-3 py-2 text-[11px] text-foreground/85 space-y-0.5">
+          <div className="shrink-0 mx-3 mt-2 rounded-lg bg-accent px-3 py-2 text-[11px] text-foreground/85 space-y-0.5">
             <div className="font-medium">Schema updated</div>
             {lastDiff.addedObjects.length > 0 && <div>+ {lastDiff.addedObjects.join(', ')}</div>}
             {lastDiff.removedObjects.length > 0 && (
@@ -147,15 +160,18 @@ export function SchemaTab({
           </div>
         )}
 
-      <div className="divide-y divide-border/50">
+      <div className="flex-1 min-h-0 overflow-y-auto divide-y divide-border/50">
         {filteredObjects.map((obj) => {
           const key = `${obj.schemaName}.${obj.tableName}`;
           const isOpen = expanded.has(key);
+          const isPreviewActive = previewTarget === key && (previewLoading || preview !== null);
+          const isPreviewLoadingHere = previewLoading && previewTarget === key;
           return (
             <div key={key}>
               <div className="group flex items-center justify-between gap-1 px-3 py-2 hover:bg-accent/50 transition-colors">
                 <button
                   type="button"
+                  aria-expanded={isOpen}
                   onClick={() =>
                     setExpanded((prev) => {
                       const next = new Set(prev);
@@ -181,7 +197,7 @@ export function SchemaTab({
                   )}
                 </button>
                 <div className="flex items-center gap-0.5 shrink-0">
-                  <span className="text-[10.5px] text-muted-foreground tabular-nums mr-1 group-hover:hidden">
+                  <span className="text-[10.5px] text-muted-foreground tabular-nums mr-1">
                     {obj.estimatedRows > 0
                       ? obj.estimatedRows.toLocaleString('en-US')
                       : `${obj.columns.length}c`}
@@ -190,17 +206,30 @@ export function SchemaTab({
                     type="button"
                     onClick={() => onInsertMention(`@${obj.tableName} `)}
                     title={`Mention @${obj.tableName}`}
-                    className="hidden group-hover:inline-flex h-6 w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground hover:text-foreground cursor-pointer"
+                    aria-label={`Mention ${obj.tableName}`}
+                    className="inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground/70 hover:text-foreground hover:bg-accent cursor-pointer transition-colors"
                   >
                     <AtSign className="h-3 w-3" />
                   </button>
                   <button
                     type="button"
                     onClick={() => handlePreview(obj.schemaName, obj.tableName)}
-                    title="Preview 25 rows"
-                    className="hidden group-hover:inline-flex h-6 w-6 items-center justify-center rounded hover:bg-accent text-muted-foreground hover:text-foreground cursor-pointer"
+                    disabled={isPreviewLoadingHere}
+                    title={isPreviewActive ? `Hide ${obj.tableName} preview` : 'Preview 25 rows'}
+                    aria-label={`Preview ${obj.tableName}`}
+                    aria-pressed={isPreviewActive}
+                    className={cn(
+                      'inline-flex h-6 w-6 items-center justify-center rounded cursor-pointer transition-colors',
+                      isPreviewActive
+                        ? 'bg-accent text-foreground'
+                        : 'text-muted-foreground/70 hover:text-foreground hover:bg-accent',
+                    )}
                   >
-                    <Eye className="h-3 w-3" />
+                    {isPreviewLoadingHere ? (
+                      <Loader2 className="h-3 w-3 animate-spin" />
+                    ) : (
+                      <Eye className="h-3 w-3" />
+                    )}
                   </button>
                 </div>
               </div>
@@ -237,14 +266,17 @@ export function SchemaTab({
       </div>
 
       {(previewLoading || preview) && (
-        <div className="p-3 border-t border-border space-y-2">
+        <div className="shrink-0 max-h-[50%] overflow-y-auto p-3 border-t border-border bg-background space-y-2">
           <div className="flex items-center justify-between">
             <span className="text-xs font-mono text-foreground/90">
-              {preview?.label ?? 'Loading…'}
+              {previewLoading && previewTarget ? `Loading ${previewTarget}…` : preview?.label}
             </span>
             <button
               type="button"
-              onClick={() => setPreview(null)}
+              onClick={() => {
+                setPreview(null);
+                setPreviewTarget(null);
+              }}
               className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
             >
               Dismiss

@@ -84,6 +84,9 @@ async function withClient<A>(
     const result = await run(client);
     signal?.throwIfAborted();
     return result;
+  } catch (err) {
+    signal?.throwIfAborted();
+    throw err;
   } finally {
     signal?.removeEventListener('abort', discard);
     if (!discarded) client.release();

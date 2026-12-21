@@ -1,3 +1,10 @@
 packages:
   - "packages/*"
   - "apps/*"
+
+# Keep dependency lifecycle scripts disabled as in the original pnpm 10 install.
+allowBuilds:
+  "@google/genai": false
+  "@openrouter/sdk": false
+  esbuild: false
+  protobufjs: false

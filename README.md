@@ -54,7 +54,7 @@ flowchart LR
 ### Prerequisites
 
 - **Node.js** `>= 22.0.0`
-- **pnpm** `10.x` (`corepack enable`)
+- **pnpm** `12.30.1` (`corepack enable`)
 - **Docker** (for local metadata & sample Postgres databases)
 
 ### 1. Clone and configure environment

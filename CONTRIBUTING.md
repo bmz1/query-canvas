@@ -5,7 +5,7 @@ Thank you for your interest in contributing! QueryCanvas is an open-source, loca
 ## Prerequisites
 
 - **Node.js** `>= 22.0.0`
-- **pnpm** `10.x` (`corepack enable`)
+- **pnpm** `12.30.1` (`corepack enable`)
 - **Docker** (for the local metadata and sample PostgreSQL databases)
 
 ## Local Setup
